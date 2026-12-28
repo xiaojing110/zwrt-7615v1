@@ -87,6 +87,27 @@
 		};
 	};
 
+	/*
+	 * Downlink FTTR mini-OLT hardware block (stock FPGA + UX3326):
+	 *  - FPGA configuration SPI on SSP1 (0x14f06000), pins p0-2/p0-4/p0-5
+	 *    mux=3 during download, restored afterwards (stock fpga_download.ko).
+	 *  - PROG_B = GPIO63 (p3-15), DONE = GPIO28 (p1-12), both GPIO mux=1.
+	 *  - FPGA post-config register port for /dev/peripheral ioctls 0x35/0x36
+	 *    is SSP0 CS0 (spi0.0, 14f05000, p1-0..p1-4, stock 25 MHz mode 0).
+	 *  - UX3326 BoB on hardware i2c1 0x60 (p0-9 SCL / p0-10 SDA).
+	 */
+	fttr-fpga {
+		compatible = "zte,g7615-v1-fttr-fpga";
+		reg = <0x0 0x14f06000 0x0 0x1000>,
+		      <0x0 0x10e20000 0x0 0x1000>,
+		      <0x0 0x14f00000 0x0 0x1000>;
+		lsp1-clk-cfg = <0x3010f81b>;
+		prog-b-gpios = <&gpio3 15 GPIO_ACTIVE_HIGH>;
+		done-gpios = <&gpio1 12 GPIO_ACTIVE_HIGH>;
+		firmware-name = "zte/g7615-v1-fpga/fpga_firmware.bin";
+		status = "okay";
+	};
+
 	/* Stock vid=91 LED table, active-low, 1:1 on gpio0..gpio4. */
 	leds {
 		compatible = "gpio-leds";
@@ -257,6 +278,16 @@
 &pon_port {
 	txp-gpios = <&gpio2 2 GPIO_ACTIVE_LOW>;
 	opsd-gpios = <&gpio2 1 GPIO_ACTIVE_LOW>;
+};
+
+&ssp0 {
+	status = "okay";
+
+	fpga-reg@0 {
+		compatible = "zte,g7615-fttr-fpga-regs";
+		reg = <0>;
+		spi-max-frequency = <25000000>;
+	};
 };
 
 &spifc {

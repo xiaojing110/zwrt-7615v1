@@ -1,0 +1,76 @@
+#!/bin/sh /etc/rc.common
+
+# ZTE G7615 V1 (CT vid=91/141) downlink FTTR mini-OLT bring-up.
+# Order mirrors stock S43BSPDriver + S99modules + running daemons:
+#   1. SSP0 controller + zx279132-fttr-fpga (loads FPGA bitstream async)
+#   2. /dev/peripheral (zte-g7615-periph.ko on SSP0 CS0)
+#   3. UX3326 BoB calibration on i2c1 0x60 (laser/APC on)
+#   4. mini-olt OMCI conduit link up
+#   5. xpondrvARM32.bin OLT engine via bundled glibc 2.26 loader
+
+START=95
+STOP=10
+USE_PROCD=1
+
+BASE=/usr/libexec/zte-g7615-fttr
+LIB=$BASE/lib
+KMOD_DIR=/lib/modules/g7615-fttr
+
+load_mods() {
+	# SSP0 controller must exist before zte-g7615-periph.ko so its SPI child binds.
+	modprobe spi-zx279133-ssp 2>/dev/null || true
+	if ! lsmod | grep -q '^spi_zx279133_ssp'; then
+		local ssp_ko
+		ssp_ko="$(find /lib/modules -name 'spi-zx279133-ssp.ko' 2>/dev/null | head -n 1)"
+		[ -n "$ssp_ko" ] && insmod "$ssp_ko" 2>/dev/null
+	fi
+
+	if ! lsmod | grep -q '^zx279132_fttr_fpga'; then
+		insmod "$KMOD_DIR/zx279132-fttr-fpga.ko" || logger -t zte-fttr "fttr-fpga insmod failed"
+	fi
+	if ! lsmod | grep -q '^zte_g7615_periph'; then
+		insmod "$KMOD_DIR/zte-g7615-periph.ko" || logger -t zte-fttr "fttr-periph insmod failed"
+	fi
+}
+
+start_service() {
+	local i done_flag
+
+	load_mods
+	chmod 0666 /dev/peripheral 2>/dev/null || true
+
+	# Wait briefly for async FPGA configuration (DONE pin high / loaded=1).
+	for i in $(seq 1 40); do
+		done_flag=""
+		for st in /sys/bus/platform/drivers/g7615-fttr-fpga/*/status; do
+			[ -r "$st" ] && done_flag="$(cat "$st" 2>/dev/null)"
+		done
+		case "$done_flag" in
+			*"loaded=1"*) break ;;
+		esac
+		sleep 1
+	done
+	logger -t zte-fttr "FPGA status: $done_flag"
+
+	# UX3326 calibration (1 ms/byte x 40 regs, laser/APC reg 0x08 included).
+	"$BASE/ux3326-bringup" /etc/zte/bob_ux3326.bin || logger -t zte-fttr "ux3326 bring-up failed"
+
+	# mini-olt OMCI conduit (stock keeps it out of br-lan, promiscuous, MTU 1500).
+	if ! ip link show mini-olt >/dev/null 2>&1; then
+		ip link add name mini-olt type dummy 2>/dev/null || true
+	fi
+	ip link set mini-olt mtu 1500 2>/dev/null || true
+	ip link set mini-olt promisc on 2>/dev/null || true
+	ip link set mini-olt up 2>/dev/null || true
+
+	procd_open_instance xpondrv
+	procd_set_param command "$LIB/ld-linux.so.3" "--library-path" "$LIB" "$BASE/xpondrvARM32.bin"
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+stop_service() {
+	[ -d /sys/class/net/mini-olt ] && ip link set mini-olt down 2>/dev/null || true
+}
