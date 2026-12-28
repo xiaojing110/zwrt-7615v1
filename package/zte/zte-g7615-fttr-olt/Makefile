@@ -28,7 +28,7 @@ define Package/zte-g7615-fttr-olt
   CATEGORY:=Network
   SUBMENU:=PON & Optical
   TITLE:=ZTE G7615 V1 FTTR downlink OLT (FPGA + UX3326 + stock OLT engine)
-  DEPENDS:=@TARGET_zte +kmod-i2c-core +kmod-i2c-dev +kmod-zte-zx279201 +kmod-dummy +ip-full
+  DEPENDS:=@TARGET_zte +kmod-i2c-core +kmod-zte-zx279201 +kmod-dummy +ip-full
 endef
 
 define Package/zte-g7615-fttr-olt/description
