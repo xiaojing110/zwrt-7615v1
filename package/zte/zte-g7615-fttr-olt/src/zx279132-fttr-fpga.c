@@ -277,12 +277,11 @@ static int fttr_fpga_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int fttr_fpga_remove(struct platform_device *pdev)
+static void fttr_fpga_remove(struct platform_device *pdev)
 {
 	struct g7615_fpga *f = platform_get_drvdata(pdev);
 
 	cancel_work_sync(&f->work);
-	return 0;
 }
 
 static const struct of_device_id fttr_fpga_of_match[] = {
