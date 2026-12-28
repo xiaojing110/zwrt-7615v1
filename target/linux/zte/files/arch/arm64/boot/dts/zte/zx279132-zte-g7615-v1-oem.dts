@@ -32,8 +32,10 @@
  *   0x09700000 0x06800000 plugin_data     (104 MiB)
  *   0x0ff00000 0x00100000 bbt_reserved
  *
- * ZWRT layout on this stock map (same plan as zte_hx5_fm1pro):
- *   kernel1 48 MiB @ 0x01700000  raw 64-bit FIT (conf@132SG), fit-64bit
+ * ZWRT layout on this stock map:
+ *   kernel 48 MiB @ 0x01700000  raw 64-bit FIT (conf@132SG), fit-64bit
+ *                               (label "kernel" so platform.sh uses the
+ *                               standard kernel+ubi nand_do_upgrade path)
  *   ubi    184 MiB @ 0x04700000  linux,ubi  (kernel2+framework+framework1+
  *                                plugin_data reclaimed; rootfs + overlay)
  * The stock U-Boot 2016.01 verifies the ZTE 0x99999999 signature, so ZWRT is
@@ -344,7 +346,7 @@
 			};
 
 			partition@1700000 {
-				label = "kernel1";
+				label = "kernel";
 				reg = <0x01700000 0x03000000>;
 			};
 

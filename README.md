@@ -8,7 +8,28 @@
 
 本项目旨在用全套开源驱动替代原厂老旧内核与闭源模块，在保持标准 OpenWrt / ImmortalWrt 使用习惯和软件生态的同时，完整发挥中兴自研芯片的 NPU 硬件转发、万兆光口接入与无线硬件加速能力。
 
-目录：[功能特点](#功能特点) · [支持机型与适配状态](#支持机型与适配状态) · [快速编译](#快速编译) · [文档目录](#文档目录) · [问题反馈与参与开发](#问题反馈与参与开发) · [致谢与开源许可](#致谢与开源许可)
+目录：[当前机型说明与刷机教程](#当前机型说明与刷机教程zte-zxhn-g7615-v1--电信-ct-vid91--vid141) · [功能特点](#功能特点) · [支持机型与适配状态](#支持机型与适配状态) · [快速编译](#快速编译) · [文档目录](#文档目录) · [问题反馈与参与开发](#问题反馈与参与开发) · [致谢与开源许可](#致谢与开源许可)
+
+---
+
+## 当前机型说明与刷机教程（ZTE ZXHN G7615 V1 · 电信 CT vid=91 / vid=141）
+
+本仓库在主线基础上新增了针对本机实采的 **原厂分区持久化方案** Profile：`zte_g7615_v1_oem`，专门用于**保持原厂 `U-Boot 2016.01-rc3` 与原厂 SPI-NAND 分区表**的电信版 G7615 V1（`product_vid=91` 与 `vid=141` 共用同一套分区表），以及接子猫的**下行光（FTTR）口**适配。原有的 `zte_g7615`（Syzygy `prod-single-104` 方案）和其他机型说明全部保留不变。
+
+- **实测硬件与固件基线**：`ZX279132` 四核 A53，512 MiB DDR（`patch=9ef80000`），256 MiB SPI-NAND；原厂版本 `V2.0.0P1N50`，Linux `4.19.136`，设备树型号 `ZTE 132S`；1× 2.5G `RTL8221B` + 3× 1G + MT7976CN/MT7916AN Wi-Fi 6（32M WOE）+ 上行多制式 PON。
+- **分区布局（不碰前 23 MiB 校准/引导区）**：`kernel` 48 MiB @ `0x01700000`（裸 64-bit FIT，`conf@132SG`）+ `ubi` 184 MiB @ `0x04700000`（合并原 `kernel2`/`framework`/`framework1`/`plugin_data`）；`u-boot`、`parameter tags`（4M，`0x00500000`）、`wlan`（4M，`0x00900000`）、`usercfg` 全部 `read-only` 保留。
+- **原厂 telnet（已实机固化验证，重启不掉）**：电脑直连网卡（实测 `NIC2`，IP `192.168.1.100/24`）运行：
+  ```powershell
+  & "D:\Administrators\Desktop\zteOnu.exe" --iface "NIC2" -i 192.168.1.1 --port 8080 --telnet
+  ```
+  成功后 `telnet 192.168.1.1 23`，用户 `root`，密码 `Zte521`。开启后先备份 `mtd1`、`parameter tags`（mtd3）、`wlan`（mtd4）、`usercfg`（mtd5）再考虑刷机。
+- **编译 Profile**：`menuconfig` → `Target System: ZTE SoCs` → `Subtarget: zx279133` → `Target Profile: ZXHN G7615 V1 (stock layout)`（`zte_g7615_v1_oem`）。默认包含 MT7916 Wi-Fi 驱动/校准、NPU flowtable/VLAN 硬件卸载（默认开启）及下行光软件包 `zte-g7615-fttr-olt`。
+- **下行光（接子猫）说明**：本机型下联光是「**SoC PON upmode + 外置 SRAM FPGA + UX3326 BoB**」，没有 `ZX279201` 芯片（SPI 上仅 `rohm,dh2228fv` spidev）。`zte-g7615-fttr-olt` 包内含本机提取的 `fpga_firmware.bin`（fpgatype=1，3,825,788 B）、`bob_ux3326.bin`（1344 B，从 `/tagparam` 提取并与 `/userconfig` 比对一致）、FPGA SSP1 加载内核模块、`/dev/peripheral` ioctl 兼容模块、UX3326 校准工具及 ARM32 `xpondrvARM32.bin` 引擎。
+- **刷机方式概要**：先用 **TTL（3.3V，`115200 8N1`）+ TFTP** 以 `initramfs.itb` 内存引导验证（`bootm 0x88000000#conf@132SG`，零闪存写入）；验证正常后再用 `sysupgrade` 写入 `kernel` + `ubi`。注意 `sysupgrade` 会覆盖原厂槽 A（`0x01700000`）与槽 B（`0x04700000`）签名内核头，刷后不再依赖原厂 `bootzpon` 回退原厂固件，具体引导与恢复细节务必先读完整教程。
+
+**完整实机参数表、分区备份命令、Linux 权限修复与编译、TFTP 内存引导与 `sysupgrade` 持久化步骤、下联光验收命令、恢复方案**全部写在：
+
+➡️ **[`docs/flashing/zte-g7615-v1-oem-flash.md`（G7615 V1 电信原厂分区版专用刷机教程）](docs/flashing/zte-g7615-v1-oem-flash.md)**
 
 ---
 
@@ -27,11 +48,11 @@
 
 ## 支持机型与适配状态
 
-当前主线（`next` 分支）共收录 **35 款** 机型。刷机或选购前请先核对下表中的 **适配状态** 与 **刷机方式**：
+当前主线（`next` 分支）共收录 **36 款** 机型（含本仓库为电信 G7615 V1 原厂分区表新增的独立 Profile）。刷机或选购前请先核对下表中的 **适配状态** 与 **刷机方式**：
 
 - <kbd>🟢 已验证</kbd> **（15 款）**：可刷入闪存长期使用，断电重启配置正常保存，核心有线、光口（或交换机）及 Wi-Fi 均已通过真机测试。
 - <kbd>🟡 部分可用</kbd> **（6 款）**：系统可正常刷入闪存运行，但个别硬件模块尚在修复或有额外编译要求（详见表格说明）。
-- <kbd>🔵 测试中</kbd> **（9 款）**：已按原厂硬件参数和分区表生成正式刷机包（`sysupgrade.bin`），欢迎有真机的用户反馈测试结果。
+- <kbd>🔵 测试中</kbd> **（10 款）**：已按原厂硬件参数和分区表生成正式刷机包（`sysupgrade.bin`），欢迎有真机的用户反馈测试结果。
 - <kbd>🧪 仅内存版</kbd> **（5 款）**：安全起见暂不生成写闪存刷机包（`IMAGES :=`），默认仅编译出 `initramfs.itb` 内存测试包，供串口 + TFTP 临时引导进系统测试，断电重启即恢复原厂系统。
 
 > **重要提醒**：
@@ -63,7 +84,7 @@
 | **中兴 ZXHN F7015UV3b**<br>*(联通版 `vid=80`)* | `zte_f7015uv3b` | ZX279133 (双核)<br>512M / 256M SPI-NAND | 多制式 10G PON + 1× 2.5G (`RTL8221B/8226B/ZX279051`) + 3× 1G + 双 USB | <kbd>🔵 测试中</kbd><br>TTL 需改引导变量（`16M @0x1700000 + 216M UBI`） | `sysupgrade.bin` + `initramfs.itb`<br>[TTL 刷机教程](docs/flashing/ttl-flash-f7015uv3b.md) |
 | **星网锐捷 STAR SG651H** | `star_sg651h` | ZX279133 (双核)<br>512M / 256M SPI-NAND | 10G XG-PON (`UX3361`) + 1× 2.5G (`YT8821`) + 3× 1G | <kbd>🟢 已验证</kbd><br>真机实测通过（`12M @0x200000 + 224M UBI`，保留原厂 `usercfg`/`parameter tags` 只读） | `sysupgrade.bin` + `initramfs.itb`<br>[刷机方案总览](docs/flashing/README.md) |
 
-### 3. Wi-Fi 6 / Wi-Fi 7 光猫与 FTTR 主网关（19 款，含 `ZX279133` 双核与 `ZX279132` 四核）
+### 3. Wi-Fi 6 / Wi-Fi 7 光猫与 FTTR 主网关（20 款，含 `ZX279133` 双核与 `ZX279132` 四核）
 
 | 机型 | Profile 名称 | 芯片 / 内存 / 闪存 | 光口、网口、Wi-Fi 与 FTTR 规格 | 适配状态与说明 | 固件产物与刷机说明 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -78,6 +99,7 @@
 | **中兴 ZXHN HX5-FM1Pro**<br>*(移动 FTTR `vid=155`)* | `zte_hx5_fm1pro` | **ZX279132 (四核)**<br>512M / 256M SPI-NAND | 多制式 10G PON + 1× 2.5G (`RTL8221B`) + 3× 1G + 双 USB + **Wi-Fi 6** (`MT7916`) | <kbd>🟡 部分可用</kbd><br>10G-EPON 冷启、Wi-Fi 供电控制与 `40M+192M` 分区已验证；原厂引导验签，需配合 BootWeb 或第三方引导器启动 | `sysupgrade.bin` + `initramfs.itb`<br>[刷机方案总览](docs/flashing/README.md) |
 | **中国移动 CMDC HX5-FM1Pro**<br>*(移动 FTTR `vid=155` · Syzygy)* | `cmdc_hx5-fm1pro` | **ZX279132 (四核)**<br>512M / 256M SPI-NAND | 多制式 10G PON + 1× 2.5G (`RTL8221B`) + 3× 1G + 双 USB + **Wi-Fi 6** (`MT7916`) | <kbd>🟢 已验证</kbd><br>Syzygy M6.17-OPEN (`prod-single-104`) 断电冷启、热重启、Wi-Fi 6、双 USB 与 LAN 灯实测通过 | `sysupgrade.bin` + `initramfs.itb`<br>[Syzygy 刷机说明](docs/flashing/ttl-flash-g7615.md) |
 | **中兴 ZXHN G7615**<br>*(联通 `vid=57` / 电信 `vid=141`)* | `zte_g7615` | **ZX279132 (四核)**<br>512M / 256M SPI-NAND | 多制式 10G PON + 1× 2.5G (`RTL8221B`) + 3× 1G + 双 USB + **Wi-Fi 6** (`MT7916`) | <kbd>🔵 测试中</kbd><br>采用 Syzygy 双 UBI 持久化方案（原厂 U-Boot 可 TFTP 跑内存版，刷入闪存需先刷现代 Syzygy U-Boot） | `sysupgrade.bin` + `initramfs.itb`<br>[TTL 与引导教程](docs/flashing/ttl-flash-g7615.md) |
+| **中兴 ZXHN G7615 V1（原厂分区版）**<br>*(电信 CT `vid=91` / `vid=141` 实采)* | `zte_g7615_v1_oem` | **ZX279132 (四核)**<br>512M / 256M SPI-NAND | 多制式 10G PON + 1× 2.5G (`RTL8221B`) + 3× 1G + 双 USB + **Wi-Fi 6** (`MT7976CN`+`MT7916AN`) + 下行光（FPGA + UX3326） | <kbd>🔵 测试中</kbd><br>基于本机原厂固件 `V2.0.0P1N50` `/proc/mtd` 实采：`kernel` 48M @`0x1700000`（裸 64-bit FIT）+ `ubi` 184M @`0x4700000`，前 23 MiB 校准/引导全只读；支持 telnet 备份、TFTP 内存引导与 `sysupgrade`；含下行光 `zte-g7615-fttr-olt` 包（子猫带纤联调待真机反馈） | `sysupgrade.bin` + `initramfs.itb`<br>[本机专用刷机教程](docs/flashing/zte-g7615-v1-oem-flash.md) |
 | **中兴 ZXHN G7615V2**<br>*(联通 FTTR `vid=77`)* | `zte_g7615v2` | ZX279133 (双核)<br>512M / 256M SPI-NAND | 多制式 10G PON + 1× 2.5G (`ZX279201`+`RTL8226B`) + 3× 1G + 双 USB + **Wi-Fi 6** + `zte-fttrd` | <kbd>🔵 测试中</kbd><br>TTL 需改引导变量（`16M @0x1700000 + 216M UBI`） | `sysupgrade.bin` + `initramfs.itb`<br>[TTL 刷机教程](docs/flashing/ttl-flash-g7615v2.md) |
 | **中兴 ZXHN F7615UV3b**<br>*(联通 FTTR `vid=63`)* | `zte_f7615uv3b` | ZX279133 (双核)<br>512M / 256M SPI-NAND | 多制式 10G PON + 1× 2.5G (`RTL8221B/8226B`) + 3× 1G + 双 USB + **Wi-Fi 6** (`MT7916`) | <kbd>🔵 测试中</kbd><br>TTL 需改引导变量（下行 FTTR 口暂未适配） | `sysupgrade.bin` + `initramfs.itb`<br>[TTL 刷机教程](docs/flashing/ttl-flash-f7615uv3b.md) |
 | **创维 Skyworth SK-D849N CU**<br>*(联通版 `vid=2`)* | `skyworth_sk-d849n-cu` | ZX279133 (双核)<br>512M / 256M SPI-NAND | 10G PON + 1× 2.5G (`RTL8221B`) + 3× 1G + 双 USB + 可选 **Wi-Fi 6** (`MT7916`) | <kbd>🔵 测试中</kbd><br>TTL 需改引导变量（默认未勾无线包，带无线卡机器可在 `menuconfig` 勾选 `mt76`） | `sysupgrade.bin` + `initramfs.itb`<br>[TTL 刷机教程](docs/flashing/ttl-flash-sk-d849n-cu.md) |

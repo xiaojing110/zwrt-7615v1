@@ -10,7 +10,8 @@
 #      u-boot 3M | others 2M | parameter tags 4M | wlan 4M | usercfg 8M |
 #      dbus 2M | kernel1 48M @0x0170000 | kernel2 48M @0x04700000 |
 #      framework 16M | framework1 16M | plugin_data 104M | (1M tail)
-#  - ZWRT plan: kernel1 48M raw 64-bit FIT (conf@132SG, fit-64bit) +
+#  - ZWRT plan: kernel 48M @0x01700000 raw 64-bit FIT (conf@132SG, fit-64bit,
+#      MTD label "kernel" for platform.sh kernel+ubi nand_do_upgrade) +
 #      ubi 184M @0x04700000 (kernel2+framework+framework1+plugin_data
 #      reclaimed as one linux,ubi volume; rootfs + rootfs_data via
 #      sysupgrade-tar).
