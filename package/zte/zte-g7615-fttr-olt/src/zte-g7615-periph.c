@@ -264,7 +264,7 @@ static int fttr_periph_spi_probe(struct spi_device *spi)
 	device_create(pph_class, NULL, pph_devt, NULL, "peripheral");
 	mutex_init(&pph_lock);
 	dev_info(&spi->dev, "g7615-fttr-periph: /dev/peripheral registered (spi%d.%d, %u Hz)\n",
-		 spi->master->bus_num, spi->chip_select, spi->max_speed_hz);
+		 spi->controller->bus_num, spi->chip_select, spi->max_speed_hz);
 	return 0;
 
 err_class:
