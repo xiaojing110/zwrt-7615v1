@@ -1,0 +1,362 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * ZTE ZXHN G7615 V1 (CT, vid=91 and vid=141) - stock/OEM partition layout
+ *
+ * Adapted from the running stock firmware of the target unit:
+ *   SoftwareVer=V2.0.0P1N50, Linux 4.19.136, U-Boot 2016.01-rc3
+ *   /proc/cmdline: console=ttyAMA0,115200n8 swiotlb=128 root=/dev/mtdblock13
+ *                  ro rootfstype=jffs2 pcie_pme=nomsi vid=91 mem=512M
+ *                  patch=9ef80000
+ *   /proc/device-tree/model: "ZTE 132S", compatible "zte,132s"
+ *   SoC ZX279132 (4x Cortex-A53), 512 MiB DDR, 256 MiB SPI-NAND
+ *   (mtd0 0x10000000, erasesize 0x20000)
+ *
+ * CT product_vid: 0x5b (vid=91) and 0x8d (vid=141). Both share this stock
+ * map; only the CT calibration blob in "wlan" differs (paramtag +
+ * bob_GN28L95_gpon.bin at the wlan tail, stock offset 0x008c0208 in the
+ * 0x900000..0xd00000 partition).
+ *
+ * Stock partition table (/proc/mtd + device-tree part@256, verified by
+ * hexdump of /dev/mtd0):
+ *   0x00000000 0x00300000 u-boot          (U-Boot 2016.01-rc3)
+ *   0x00300000 0x00200000 others
+ *   0x00500000 0x00400000 parameter tags  (4 MiB on this CT unit)
+ *   0x00900000 0x00400000 wlan            (CT paramtag+bob at 0x008c0208)
+ *   0x00d00000 0x00800000 usercfg
+ *   0x01500000 0x00200000 dbus
+ *   0x01700000 0x03000000 kernel1         (ZTE 0x99999999 wrapped FIT, slot A)
+ *   0x04700000 0x03000000 kernel2         (ZTE 0x99999999 wrapped FIT, slot B;
+ *                                          running rootfs2 starts @0x04c40000)
+ *   0x07700000 0x01000000 framework       (squashfs, magic 0x73717368)
+ *   0x08700000 0x01000000 framework1
+ *   0x09700000 0x06800000 plugin_data     (104 MiB)
+ *   0x0ff00000 0x00100000 bbt_reserved
+ *
+ * ZWRT layout on this stock map (same plan as zte_hx5_fm1pro):
+ *   kernel1 48 MiB @ 0x01700000  raw 64-bit FIT (conf@132SG), fit-64bit
+ *   ubi    184 MiB @ 0x04700000  linux,ubi  (kernel2+framework+framework1+
+ *                                plugin_data reclaimed; rootfs + overlay)
+ * The stock U-Boot 2016.01 verifies the ZTE 0x99999999 signature, so ZWRT is
+ * started through the BootWeb / RAM loader; install a bootable loader (Syzygy
+ * M6.16-OPEN or zwrt-uboot) before relying on kernel1 across reboots.
+ *
+ * Downstream optical (FTTR, for a slave ONU):
+ *   stock modules: pondrv_upmode.ko, gpondrv.ko, zte_xgpon.ko, UX3326.ko,
+ *                  fpga_download.ko + fpga_firmware*.bin
+ *   stock device:  /dev/bob_olt_dev, netdevs mini-olt / omci / pon0,
+ *                  /sys/devices/platform/np/table_debug/miniolt_table
+ *   UX3326 BoB on hardware i2c1 @ 0x60 (p0-9 SCL / p0-10 SDA,
+ *   /proc/device-tree/soc/pinctrl@10e20000/i2c1-pins/pins = "p0-9","p0-10")
+ *   FPGA: fpga_firmware.bin / fpga_firmware_zg.bin / fpga_firmware_zg_5.bin
+ *   NOTE: no ZX279201 companion on this board (stock SPI devices are only
+ *   rohm,dh2228fv spidev0/1 + spi-nand). The OLT PON block is the SoC PON in
+ *   upmode + external FPGA, so the zte-fttrd ZX279201 path does not apply.
+ */
+
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
+#include "zx279132-xgpon-onu.dtsi"
+
+/ {
+	model = "ZTE ZXHN G7615 V1 (stock layout)";
+	compatible = "zte,g7615-v1-oem", "zte,g7615-ct", "zte,g7615",
+		     "zte,zx279132";
+
+	aliases {
+		led-boot = &led_power;
+		led-failsafe = &led_power;
+		led-running = &led_power;
+		led-upgrade = &led_power;
+		i2c1 = &i2c1;
+	};
+
+	reserved-memory {
+		/* 32 MiB Wi-Fi WOE offload window, same as the stock map. */
+		woe_ddr_reserved: buffer@93000000 {
+			reg = <0x0 0x93000000 0x0 0x02000000>;
+			no-map;
+		};
+	};
+
+	soc {
+		bdinfo@0 {
+			compatible = "zxic,zx279133-board", "zxic,zx-board";
+			board_info_id = <0x5b>;	/* CT vid=91; vid=141 = 0x8d */
+			board_info_name = "G7615", "V1.3";
+			outerphy_desc_name = "", "phy_RTL8226", "";
+		};
+	};
+
+	/* Stock vid=91 LED table, active-low, 1:1 on gpio0..gpio4. */
+	leds {
+		compatible = "gpio-leds";
+
+		led_power: led-power {
+			gpios = <&gpio3 2 GPIO_ACTIVE_LOW>;
+			color = <LED_COLOR_ID_GREEN>;
+			function = "power";
+			default-state = "on";
+		};
+
+		led-pon {
+			gpios = <&gpio1 13 GPIO_ACTIVE_LOW>;
+			color = <LED_COLOR_ID_GREEN>;
+			function = "pon";
+		};
+
+		led-los {
+			gpios = <&gpio1 14 GPIO_ACTIVE_LOW>;
+			color = <LED_COLOR_ID_RED>;
+			function = "los";
+		};
+
+		led-net {
+			gpios = <&gpio1 7 GPIO_ACTIVE_LOW>;
+			color = <LED_COLOR_ID_GREEN>;
+			function = "net";
+		};
+
+		led-lan1 {
+			gpios = <&gpio2 5 GPIO_ACTIVE_LOW>;
+			color = <LED_COLOR_ID_GREEN>;
+			function = "lan1";
+		};
+
+		led-lan2 {
+			gpios = <&gpio4 5 GPIO_ACTIVE_LOW>;
+			color = <LED_COLOR_ID_GREEN>;
+			function = "lan2";
+		};
+
+		led-lan3 {
+			gpios = <&gpio4 6 GPIO_ACTIVE_LOW>;
+			color = <LED_COLOR_ID_GREEN>;
+			function = "lan3";
+		};
+
+		led-lan4 {
+			gpios = <&gpio4 7 GPIO_ACTIVE_LOW>;
+			color = <LED_COLOR_ID_GREEN>;
+			function = "lan4";
+		};
+
+		led-usb {
+			gpios = <&gpio4 1 GPIO_ACTIVE_LOW>;
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_USB;
+			linux,default-trigger = "usbport";
+			trigger-sources = <&usb2_port1>, <&usb3_port1>;
+		};
+
+		led-wlan {
+			gpios = <&gpio2 15 GPIO_ACTIVE_LOW>;
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WLAN;
+			linux,default-trigger = "phy0tpt";
+		};
+
+		led-wps {
+			gpios = <&gpio2 6 GPIO_ACTIVE_LOW>;
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WPS;
+		};
+
+		led-phone {
+			gpios = <&gpio0 13 GPIO_ACTIVE_LOW>;
+			color = <LED_COLOR_ID_GREEN>;
+			function = "phone";
+		};
+	};
+
+	keys {
+		compatible = "gpio-keys";
+
+		reset {
+			label = "reset";
+			linux,code = <KEY_RESTART>;
+			gpios = <&gpio1 10 GPIO_ACTIVE_LOW>;
+			debounce-interval = <60>;
+		};
+
+		wps {
+			label = "wps";
+			linux,code = <KEY_WPS_BUTTON>;
+			gpios = <&gpio1 4 GPIO_ACTIVE_LOW>;
+			debounce-interval = <60>;
+		};
+
+		wlan {
+			label = "wlan";
+			linux,code = <KEY_RFKILL>;
+			gpios = <&gpio0 1 GPIO_ACTIVE_LOW>;
+			debounce-interval = <60>;
+		};
+	};
+};
+
+&pinctrl {
+	/* Stock i2c1-pins: p0-9 / p0-10 (G7615 V1 uses the fixed CPU
+	 * regulator@cpu, not PWM buck feedback; see 742 pinctrl patch). */
+	i2c1_pins: i2c1-pins {
+		function = "i2c1";
+		pins = "p0-9", "p0-10";
+	};
+};
+
+&i2c0 {
+	status = "okay";
+};
+
+&i2c1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c1_pins>;
+	clock-frequency = <100000>;
+	status = "okay";
+
+	/* Downstream FTTR UX3326 BoB, stock i2c 1-0060. */
+	ux3326: ux3326@60 {
+		compatible = "zte,ux3326";
+		reg = <0x60>;
+	};
+};
+
+&usb2 {
+	status = "okay";
+};
+
+&mdio0 {
+	rtl8221b: ethernet-phy@1 {
+		compatible = "ethernet-phy-ieee802.3-c45";
+		reg = <0x1>;
+	};
+};
+
+&mdio1 {
+	status = "disabled";
+};
+
+&nppt {
+	label = "lan1";
+	phy-handle = <&rtl8221b>;
+};
+
+&direct_ge_ports {
+	port@1 {
+		label = "lan2";
+	};
+
+	port@2 {
+		label = "lan3";
+	};
+
+	port@3 {
+		label = "lan4";
+	};
+};
+
+&pon_port {
+	txp-gpios = <&gpio2 2 GPIO_ACTIVE_LOW>;
+	opsd-gpios = <&gpio2 1 GPIO_ACTIVE_LOW>;
+};
+
+&spifc {
+	spi-max-frequency = <104000000>;
+	status = "okay";
+
+	flash@0 {
+		compatible = "spi-nand";
+		reg = <0>;
+		partitions-only;
+		spi-max-frequency = <104000000>;
+		spi-tx-bus-width = <1>;
+		spi-rx-bus-width = <1>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "u-boot";
+				reg = <0x00000000 0x00300000>;
+				read-only;
+			};
+
+			partition@300000 {
+				label = "others";
+				reg = <0x00300000 0x00200000>;
+				read-only;
+			};
+
+			partition@500000 {
+				label = "parameter tags";
+				reg = <0x00500000 0x00400000>;
+				read-only;
+			};
+
+			partition@900000 {
+				label = "wlan";
+				reg = <0x00900000 0x00400000>;
+				read-only;
+			};
+
+			partition@d00000 {
+				label = "usercfg";
+				reg = <0x00d00000 0x00800000>;
+				read-only;
+			};
+
+			partition@1500000 {
+				label = "dbus";
+				reg = <0x01500000 0x00200000>;
+				read-only;
+			};
+
+			partition@1700000 {
+				label = "kernel1";
+				reg = <0x01700000 0x03000000>;
+			};
+
+			partition@4700000 {
+				compatible = "linux,ubi";
+				label = "ubi";
+				reg = <0x04700000 0x0b800000>;
+			};
+
+			partition@ff00000 {
+				label = "bbt_reserved";
+				reg = <0x0ff00000 0x00100000>;
+				read-only;
+			};
+		};
+	};
+};
+
+&msi0 {
+	status = "okay";
+};
+
+&pcie0 {
+	status = "okay";
+};
+
+&msi1 {
+	status = "okay";
+};
+
+&pcie1 {
+	status = "okay";
+};
+
+&msi2 {
+	status = "disabled";
+};
+
+&pcie2 {
+	status = "disabled";
+};
+
+&woe {
+	memory-region = <&woe_ddr_reserved>;
+	status = "okay";
+};
