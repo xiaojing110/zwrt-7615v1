@@ -76,28 +76,39 @@ static int find_ux3326_bus(void)
 
 int main(int argc, char **argv)
 {
-	const char *cal_path = argc > 1 ? argv[1] : "/etc/zte/bob_ux3326.bin";
+	/* Prefer the calibration blob read from THIS unit's flash; the bundled
+	 * /etc/zte copy is only a fallback for units whose tagparam is empty. */
+	const char *cands[4] = { NULL, "/tagparam/bob_ux3326.bin", "/etc/zte/bob_ux3326.bin", NULL };
 	uint8_t cal[CAL_SIZE];
 	uint8_t id = 0xff;
 	char devpath[32];
 	int bus, fd = -1, n, r;
+	FILE *f = NULL;
+	const char *cal_path = NULL;
+
+	if (argc > 1)
+		cands[0] = argv[1];
 
 	memset(cal, 0, sizeof(cal));
-	FILE *f = fopen(cal_path, "rb");
-	if (!f) {
-		cal_path = "/tagparam/bob_ux3326.bin";
-		f = fopen(cal_path, "rb");
+	for (int c = 0; c < 3 && cands[c]; c++) {
+		f = fopen(cands[c], "rb");
+		if (!f)
+			continue;
+		if (fread(cal, 1, CAL_SIZE, f) != CAL_SIZE) {
+			fprintf(stderr, "ux3326-bringup: short read on %s\n", cands[c]);
+			fclose(f);
+			f = NULL;
+			continue;
+		}
+		fclose(f);
+		cal_path = cands[c];
+		break;
 	}
-	if (!f) {
+	if (!cal_path) {
 		fprintf(stderr, "ux3326-bringup: no calibration blob\n");
 		return 1;
 	}
-	if (fread(cal, 1, CAL_SIZE, f) != CAL_SIZE) {
-		fprintf(stderr, "ux3326-bringup: short read on %s\n", cal_path);
-		fclose(f);
-		return 1;
-	}
-	fclose(f);
+	printf("ux3326-bringup: calibration source %s\n", cal_path);
 
 	bus = find_ux3326_bus();
 	if (bus < 0)

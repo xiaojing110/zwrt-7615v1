@@ -53,7 +53,9 @@ start_service() {
 	logger -t zte-fttr "FPGA status: $done_flag"
 
 	# UX3326 calibration (1 ms/byte x 40 regs, laser/APC reg 0x08 included).
-	"$BASE/ux3326-bringup" /etc/zte/bob_ux3326.bin || logger -t zte-fttr "ux3326 bring-up failed"
+	# ux3326-bringup reads this unit's /tagparam/bob_ux3326.bin first and only
+	# falls back to the bundled /etc/zte copy when tagparam has none.
+	"$BASE/ux3326-bringup" || logger -t zte-fttr "ux3326 bring-up failed"
 
 	# mini-olt OMCI conduit (stock keeps it out of br-lan, promiscuous, MTU 1500).
 	if ! ip link show mini-olt >/dev/null 2>&1; then
