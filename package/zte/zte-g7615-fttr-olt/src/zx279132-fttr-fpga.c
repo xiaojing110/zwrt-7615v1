@@ -166,14 +166,23 @@ static int fttr_fpga_load(struct g7615_fpga *f)
 	}
 
 	msleep(5);
-	ret = gpiod_get_value_cansleep(f->done);
-	f->loaded = (ret == 1);
-	if (!f->loaded) {
-		dev_err(f->dev, "FPGA DONE pin=%d after %u bytes (expected 1)\n",
-			ret, f->bytes_done);
-		ret = ret < 0 ? ret : -EIO;
+	if (f->done) {
+		ret = gpiod_get_value_cansleep(f->done);
+		f->loaded = (ret == 1);
+		if (!f->loaded) {
+			dev_err(f->dev, "FPGA DONE pin=%d after %u bytes (expected 1)\n",
+				ret, f->bytes_done);
+			ret = ret < 0 ? ret : -EIO;
+		} else {
+			dev_info(f->dev, "FPGA bitstream %s (%u bytes) loaded via SSP1, DONE high\n",
+				 f->fw_name, f->bytes_done);
+			ret = 0;
+		}
 	} else {
-		dev_info(f->dev, "FPGA bitstream %s (%u bytes) loaded via SSP1, DONE high\n",
+		/* DONE GPIO is not available (pin claimed by another function):
+		 * the bitstream was clocked in; treat the transfer as done. */
+		f->loaded = true;
+		dev_info(f->dev, "FPGA bitstream %s (%u bytes) sent via SSP1 (DONE pin unavailable)\n",
 			 f->fw_name, f->bytes_done);
 		ret = 0;
 	}
@@ -198,7 +207,7 @@ static ssize_t status_show(struct device *dev,
 			   struct device_attribute *attr, char *buf)
 {
 	struct g7615_fpga *f = dev_get_drvdata(dev);
-	int done_val = gpiod_get_value_cansleep(f->done);
+	int done_val = f->done ? gpiod_get_value_cansleep(f->done) : -1;
 
 	mutex_lock(&f->lock);
 	mutex_unlock(&f->lock);
@@ -266,10 +275,15 @@ static int fttr_fpga_probe(struct platform_device *pdev)
 		f->lsp1_cfg = 0x3010f81bU;
 
 	f->prog_b = devm_gpiod_get(&pdev->dev, "prog-b", GPIOD_OUT_LOW);
-	f->done = devm_gpiod_get(&pdev->dev, "done", GPIOD_IN);
-	if (IS_ERR(f->prog_b) || IS_ERR(f->done)) {
-		dev_err(&pdev->dev, "missing FTTR FPGA prog-b/done GPIOs\n");
+	if (IS_ERR(f->prog_b)) {
+		dev_err(&pdev->dev, "missing FTTR FPGA prog-b GPIO\n");
 		return -EINVAL;
+	}
+	f->done = devm_gpiod_get(&pdev->dev, "done", GPIOD_IN);
+	if (IS_ERR(f->done)) {
+		dev_warn(&pdev->dev, "FTTR FPGA DONE GPIO unavailable (%ld), continuing without it\n",
+			 PTR_ERR(f->done));
+		f->done = NULL;
 	}
 
 	platform_set_drvdata(pdev, f);

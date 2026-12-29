@@ -48,7 +48,7 @@ define Build/Compile
 	$(MAKE) -C "$(LINUX_DIR)" M="$(PKG_BUILD_DIR)" ARCH="$(LINUX_KARCH)" \
 		CROSS_COMPILE="$(TARGET_CROSS)" modules
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -O2 -Wall \
-		-o $(PKG_BUILD_DIR)/ux3326-bringup $(PKG_BUILD_DIR)/ux3326-bringup.c
+		-o $(PKG_BUILD_DIR)/ux3326-bringup $(PKG_BUILD_DIR)/ux3326-bringup.c -lm
 endef
 
 KMOD_DIR:=/lib/modules/g7615-fttr

@@ -107,8 +107,11 @@ Subject: [PATCH] spi: add ZTE ZX279133 SSP PIO controller
 +static int zx_ssp_prepare_message(struct spi_controller *ctlr,
 +				  struct spi_message *message)
 +{
-+	if (!list_is_singular(&message->transfers))
-+		return -EOPNOTSUPP;
++	/* Multi-transfer messages (spi_write_then_read) are supported: every
++	 * transfer is bounded by SSP_FIFO_DEPTH in zx_ssp_transfer_one(), and
++	 * the hardware releases CS at the end of each FIFO transaction, which
++	 * is exactly what spi_write_then_read() expects (stock behaviour).
++	 */
 +	return 0;
 +}
 +

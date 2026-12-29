@@ -48,6 +48,32 @@ function has_companion_fttr_dt() {
 		  access('/proc/device-tree/soc/ethernet@19000000/zte,companion-fttr'));
 }
 
+/* G7615 V1: downlink FTTR uses the SRAM FPGA + UX3326 BoB, no ZX279201 companion */
+function has_g7615_fttr_dt() {
+	return !!(access('/sys/firmware/devicetree/base/fttr-fpga') ||
+		  access('/proc/device-tree/fttr-fpga'));
+}
+
+/* G7615 V1 has no zte-fttrd: read UX3326 calibration + live DDM through the
+ * bring-up helper (same register map/coefficients as zte-fttrd/ux3326.c). */
+function read_g7615_olt_json() {
+	if (!access('/usr/libexec/zte-g7615-fttr/ux3326-bringup', 'x'))
+		return null;
+	const fp = popen('/usr/libexec/zte-g7615-fttr/ux3326-bringup status-json 2>/dev/null', 'r');
+	if (!fp)
+		return null;
+	const raw = fp.read('all');
+	const rc = fp.close();
+	if (rc !== 0 || !raw || !length(trim(raw)))
+		return null;
+	try {
+		const parsed = json(raw);
+		if (type(parsed) == 'object')
+			return parsed;
+	} catch (e) {}
+	return null;
+}
+
 function has_pon_dual_bob() {
 	for (let base in [
 		'/sys/firmware/devicetree/base/soc/ethernet@19000000/pon',
@@ -624,7 +650,8 @@ const methods = {
 			const uci = cursor();
 			/* Strictly check companion-fttr DT node or fttr0 netdev, NOT /dev/peripheral (fixes R19-BUG-03) */
 			const hw_supported = has_companion_fttr_dt() ||
-				!!access('/sys/class/net/fttr0');
+				!!access('/sys/class/net/fttr0') ||
+				has_g7615_fttr_dt();
 
 			uci.load('zte_fttr');
 			const g = uci.get_all('zte_fttr', 'global') || {};
@@ -664,6 +691,8 @@ const methods = {
 			});
 
 			const daemon = cfg.enabled ? bus_call('zte.fttr', 'status') : null;
+			/* G7615 V1 fallback: no zte-fttrd on this board, read UX3326 directly */
+			const g7615_olt = (!daemon && has_g7615_fttr_dt()) ? read_g7615_olt_json() : null;
 			const onus = [];
 			const seen = {};
 
@@ -755,18 +784,21 @@ const methods = {
 				mgmt: mgmt,
 				datapath: query_fttr_bridge(uci),
 				olt: {
-					hw_ready: !!daemon?.hw_ready,
-					laser_on: !!daemon?.laser_on,
-					calibrated: !!daemon?.calibrated,
-					cal_crc32: daemon?.cal_crc32 ? sprintf('0x%08x', daemon.cal_crc32) : '--',
-					cal_loaded: (daemon?.cal_loaded != null) ? !!daemon.cal_loaded : null,
-					cal_file: daemon?.cal_file || null,
-					bob_chip: daemon?.bob_chip || null,
-					bob_id_ok: (daemon?.bob_id_ok != null) ? !!daemon.bob_id_ok : null,
-					tx_dbm: daemon?.olt_tx_dbm,
-					bias_ma: daemon?.olt_bias_ma,
-					temp_c: daemon?.olt_temp_c,
-					vcc_v: daemon?.olt_vcc_v,
+					hw_ready: daemon ? !!daemon.hw_ready : (g7615_olt ? true : false),
+					laser_on: daemon ? !!daemon.laser_on : (g7615_olt ? !!g7615_olt.bob_id_ok : false),
+					calibrated: daemon ? !!daemon.calibrated : (g7615_olt ? !!g7615_olt.calibrated : false),
+					cal_crc32: daemon?.cal_crc32 ? sprintf('0x%08x', daemon.cal_crc32) :
+						((g7615_olt?.cal_crc32) || '--'),
+					cal_loaded: daemon ? ((daemon.cal_loaded != null) ? !!daemon.cal_loaded : null) :
+						(g7615_olt ? !!g7615_olt.calibrated : null),
+					cal_file: daemon?.cal_file || g7615_olt?.cal_file || null,
+					bob_chip: daemon?.bob_chip || g7615_olt?.bob_chip || null,
+					bob_id_ok: (daemon?.bob_id_ok != null) ? !!daemon.bob_id_ok :
+						(g7615_olt ? !!g7615_olt.bob_id_ok : null),
+					tx_dbm: (daemon?.olt_tx_dbm != null) ? daemon.olt_tx_dbm : (g7615_olt?.tx_dbm ?? null),
+					bias_ma: (daemon?.olt_bias_ma != null) ? daemon.olt_bias_ma : (g7615_olt?.bias_ma ?? null),
+					temp_c: (daemon?.olt_temp_c != null) ? daemon.olt_temp_c : (g7615_olt?.temp_c ?? null),
+					vcc_v: (daemon?.olt_vcc_v != null) ? daemon.olt_vcc_v : (g7615_olt?.vcc_v ?? null),
 					/* zte-fttrd cannot use the LOID settings: no new slave gets service */
 					loid_invalid: !!daemon?.loid_invalid,
 					onu_optical_fix: (daemon?.onu_optical_fix != null) ? !!daemon.onu_optical_fix : null,
