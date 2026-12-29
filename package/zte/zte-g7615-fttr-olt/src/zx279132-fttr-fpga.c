@@ -236,13 +236,16 @@ static struct attribute *fttr_fpga_attrs[] = {
 	&dev_attr_load.attr,
 	NULL,
 };
-ATTRIBUTE_GROUPS(fttr_fpga);
+static const struct attribute_group fttr_fpga_attr_group = {
+	.attrs = fttr_fpga_attrs,
+};
 
 static int fttr_fpga_probe(struct platform_device *pdev)
 {
 	struct g7615_fpga *f;
 	const char *fwname = FTTR_FPGA_FW_DEFAULT;
 	struct resource *res;
+	int ret;
 
 	f = devm_kzalloc(&pdev->dev, sizeof(*f), GFP_KERNEL);
 	if (!f)
@@ -287,6 +290,9 @@ static int fttr_fpga_probe(struct platform_device *pdev)
 	}
 
 	platform_set_drvdata(pdev, f);
+	ret = sysfs_create_group(&pdev->dev.kobj, &fttr_fpga_attr_group);
+	if (ret)
+		return ret;
 	schedule_work(&f->work);
 	return 0;
 }
@@ -295,6 +301,7 @@ static void fttr_fpga_remove(struct platform_device *pdev)
 {
 	struct g7615_fpga *f = platform_get_drvdata(pdev);
 
+	sysfs_remove_group(&pdev->dev.kobj, &fttr_fpga_attr_group);
 	cancel_work_sync(&f->work);
 }
 
@@ -311,7 +318,6 @@ static struct platform_driver fttr_fpga_driver = {
 		.name = "g7615-fttr-fpga",
 		.of_match_table = fttr_fpga_of_match,
 	},
-	.dev_groups = fttr_fpga_groups,
 };
 module_platform_driver(fttr_fpga_driver);
 
