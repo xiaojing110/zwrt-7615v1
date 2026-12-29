@@ -120,7 +120,10 @@ static long pph_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	switch (cmd) {
 	case PPH_IOC_SPI_READ: {
 		struct pph_reg_op p;
-		u8 rx[4] = { 0 };
+		struct spi_transfer t = { };
+		struct spi_message m;
+		u8 tx[7] = { 0 };
+		u8 rx[7] = { 0 };
 
 		if (copy_from_user(&p, uarg, sizeof(p))) {
 			ret = -EFAULT;
@@ -130,13 +133,22 @@ static long pph_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			ret = -ENODEV;
 			break;
 		}
-		/* Stock spi_readbs: tx = bytes 2..4 (3 B), rx = 4 B, byte-swap out. */
-		if (spi_write_then_read(fpga_spi, &p.a0, 3, rx, 4)) {
+		/* Single 7-byte frame keeps CS asserted across addr + data (upstream
+		 * g7615_read uses 7-byte transfer; result is rx[3..6] BE32, stored
+		 * little-endian at offset 12 as stock spi_readbs produced). */
+		memcpy(tx, &p.a0, 3);
+		t.tx_buf = tx;
+		t.rx_buf = rx;
+		t.len = 7;
+		t.speed_hz = 1000000;
+		spi_message_init(&m);
+		spi_message_add_tail(&t, &m);
+		if (spi_sync(fpga_spi, &m)) {
 			ret = -EIO;
 			break;
 		}
-		p.result = ((u32)rx[0] << 24) | ((u32)rx[1] << 16) |
-			   ((u32)rx[2] << 8) | rx[3];
+		p.result = ((u32)rx[3] << 24) | ((u32)rx[4] << 16) |
+			   ((u32)rx[5] << 8) | rx[6];
 		if (copy_to_user(uarg, &p, sizeof(p)))
 			ret = -EFAULT;
 		break;
@@ -263,8 +275,8 @@ static int fttr_periph_spi_probe(struct spi_device *spi)
 	}
 	device_create(pph_class, NULL, pph_devt, NULL, "peripheral");
 	mutex_init(&pph_lock);
-	dev_info(&spi->dev, "g7615-fttr-periph: /dev/peripheral registered (spi%d.%d, %u Hz)\n",
-		 spi->controller->bus_num, spi->chip_select, spi->max_speed_hz);
+	dev_info(&spi->dev, "g7615-fttr-periph: /dev/peripheral registered on %pOF (bus %u, %u Hz)\n",
+		 spi->dev.of_node, spi->controller->bus_num, spi->max_speed_hz);
 	return 0;
 
 err_class:
@@ -290,6 +302,12 @@ static const struct of_device_id fttr_periph_of_match[] = {
 };
 MODULE_DEVICE_TABLE(of, fttr_periph_of_match);
 
+static const struct spi_device_id fttr_periph_ids[] = {
+	{ "g7615-fttr-fpga-regs", 0 },
+	{ }
+};
+MODULE_DEVICE_TABLE(spi, fttr_periph_ids);
+
 static struct spi_driver fttr_periph_driver = {
 	.probe = fttr_periph_spi_probe,
 	.remove = fttr_periph_spi_remove,
@@ -297,6 +315,7 @@ static struct spi_driver fttr_periph_driver = {
 		.name = "zte-g7615-fttr-periph",
 		.of_match_table = fttr_periph_of_match,
 	},
+	.id_table = fttr_periph_ids,
 };
 module_spi_driver(fttr_periph_driver);
 

@@ -809,7 +809,7 @@ const methods = {
 				datapath: query_fttr_bridge(uci),
 				olt: {
 					hw_ready: daemon ? !!daemon.hw_ready : (g7615_olt ? true : false),
-					laser_on: daemon ? !!daemon.laser_on : (g7615_olt ? !!g7615_olt.bob_id_ok : false),
+					laser_on: daemon ? !!daemon.laser_on : ((g7615_olt?.bias_ma != null) ? (g7615_olt.bias_ma > 0.05) : false),
 					calibrated: daemon ? !!daemon.calibrated : (g7615_olt ? !!g7615_olt.calibrated : false),
 					cal_crc32: daemon?.cal_crc32 ? sprintf('0x%08x', daemon.cal_crc32) :
 						((g7615_olt?.cal_crc32) || '--'),
