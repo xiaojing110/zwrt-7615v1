@@ -77,6 +77,14 @@ start_service() {
 	procd_set_param stdout 1
 	procd_set_param stderr 1
 	procd_close_instance
+
+	# Stock xpondrv leaves the downlink transmitter disabled (FPGA dtx_tx_cfg
+	# bit1 txen=0) and waits for its management daemon to enable TX and SN
+	# acquisition.  On this board there is no stock fttr/miniolt daemon, so
+	# apply the two stock write-interface calls once the UDP socket is up.
+	(
+		"$BASE/fttr-ctl" init >/dev/null 2>&1
+	) &
 }
 
 stop_service() {

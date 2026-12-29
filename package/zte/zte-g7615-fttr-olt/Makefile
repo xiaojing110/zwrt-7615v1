@@ -49,6 +49,8 @@ define Build/Compile
 		CROSS_COMPILE="$(TARGET_CROSS)" modules
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -O2 -Wall \
 		-o $(PKG_BUILD_DIR)/ux3326-bringup $(PKG_BUILD_DIR)/ux3326-bringup.c -lm
+	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -O2 -Wall \
+		-o $(PKG_BUILD_DIR)/fttr-ctl $(PKG_BUILD_DIR)/fttr-ctl.c
 endef
 
 KMOD_DIR:=/lib/modules/g7615-fttr
@@ -63,6 +65,7 @@ define Package/zte-g7615-fttr-olt/install
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/zte-g7615-periph.ko $(1)$(KMOD_DIR)/
 
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/ux3326-bringup $(1)$(OLT_DIR)/
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/fttr-ctl $(1)$(OLT_DIR)/
 	$(INSTALL_BIN) ./files/blobs/xpondrvARM32.bin $(1)$(OLT_DIR)/
 	$(INSTALL_DATA) ./files/blobs/libctsgw.so $(1)$(OLT_DIR)/lib/
 	$(CP) ./files/lib/* $(1)$(OLT_DIR)/lib/

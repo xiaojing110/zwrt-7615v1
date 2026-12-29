@@ -149,6 +149,25 @@ function read_g7615_olt_json() {
 }
 
 
+/* G7615 V1: xpondrv exposes the OLT ONU list over its stock UDP command
+ * interface (msg 0x05). fttr-ctl wraps that interface and prints JSON. */
+function read_g7615_onus() {
+	const bin = '/usr/libexec/zte-g7615-fttr/fttr-ctl';
+	if (!access(bin, 'x'))
+		return [];
+	const fp = popen(bin + ' onus 2>/dev/null', 'r');
+	if (!fp)
+		return [];
+	const raw = fp.read('all');
+	fp.close();
+	try {
+		const parsed = json(raw);
+		if (type(parsed) == 'array')
+			return parsed;
+	} catch (e) {}
+	return [];
+}
+
 function read_int(path) {
 	const v = trim(readfile(path) || '');
 	return match(v, /^-?[0-9]+$/) ? +v : 0;
@@ -713,6 +732,7 @@ const methods = {
 			const daemon = cfg.enabled ? bus_call('zte.fttr', 'status') : null;
 			/* G7615 V1 fallback: no zte-fttrd on this board, read UX3326 directly */
 			const g7615_olt = (!daemon && has_g7615_fttr_dt()) ? read_g7615_olt_json() : null;
+			const g7615_onus = (!daemon && g7615_olt) ? read_g7615_onus() : [];
 			const onus = [];
 			const seen = {};
 
@@ -749,6 +769,44 @@ const methods = {
 						auth_rejects: +(o.auth_rejects || 0),
 						auth_retry_s: +(o.auth_retry_s || 0),
 						service_open: (o.service_open != null) ? !!o.service_open : !!o.online
+					});
+				}
+			}
+			else if (type(g7615_onus) == 'array') {
+				for (let o in g7615_onus) {
+					const sn = uc(clean_ascii(o.sn || '', 24));
+					if (seen[sn])
+						continue;
+					seen[sn] = true;
+					const sv = saved_onus[sn];
+					push(onus, {
+						onu_id: o.onu_id,
+						sn: sn,
+						alias: clean_ascii(sv?.alias || sn, 32),
+						model: 'FTTR 子光猫',
+						online: !!o.online,
+						blocked: false,
+						whitelisted: sv ? sv.whitelisted : true,
+						state: o.online ? 'ONLINE' : 'OFFLINE',
+						offline_reason: '',
+						distance_m: 0,
+						olt_rx_dbm: null,
+						onu_rx_dbm: null,
+						onu_tx_dbm: null,
+						onu_optical_fixed: false,
+						onu_rx_raw_dbm: null,
+						onu_tx_raw_dbm: null,
+						data_gem: 0,
+						uptime_s: 0,
+						unis: [],
+						auth_state: 'open',
+						auth_status: 0,
+						auth_me: 'none',
+						loid: '',
+						auth_attempts: 0,
+						auth_rejects: 0,
+						auth_retry_s: 0,
+						service_open: !!o.online
 					});
 				}
 			}
@@ -1130,6 +1188,22 @@ const methods = {
 			const allowed = [ 'laser_on', 'laser_off', 'rescan', 'reboot_onu', 'isolate_onu', 'unisolate_onu', 'reauth' ];
 			if (!(cmd in allowed))
 				return { ok: false, error: '不支持的控制命令' };
+
+			if (has_g7615_fttr_dt()) {
+				const bin = '/usr/libexec/zte-g7615-fttr/fttr-ctl';
+				let arg = null;
+				if (cmd == 'laser_on')
+					arg = 'tx on';
+				else if (cmd == 'laser_off')
+					arg = 'tx off';
+				else if (cmd == 'rescan')
+					arg = 'sn all on';
+				if (arg) {
+					const rc = system(['/bin/sh', '-c', bin + ' ' + arg + ' >/dev/null 2>&1']);
+					return (rc === 0) ? { ok: true } : { ok: false, error: 'xpondrv 控制失败' };
+				}
+				return { ok: false, error: '当前硬件不支持该控制命令' };
+			}
 
 			const res = bus_call('zte.fttr', 'action', {
 				cmd: cmd,
