@@ -202,6 +202,8 @@ make -j$(nproc)
    ```
    之后进入 U-Boot 手动敲 `run owrt` 即可重新 TFTP 引导。**光猫直接断电重启（不手动 `run owrt`）仍走原厂系统**——前提是还没执行下一步写 `ubi`。
 
+   > 原厂 U-Boot 的 `main_loop` 在倒计时结束后**不读取 `bootcmd` 也不读取 `preboot`**，而是固定执行 `bootzpon` 搜索带 `0x99999999` 签名的 ZTE 内核槽；找不到就打印 `Failture: boot kernel` 并停在 `=>`。因此改 `bootcmd` 无法自启 ZWRT，但 `do_settings` 不会清除自定义宏变量（如 `nread`/`nboot`/`owrt`）。
+
 进入 ZWRT 后的默认信息：
 - 管理后台：`http://192.168.1.1`（用户 `root`，初始密码为空，进后台先改密码）
 - 默认无线 SSID：`ZWRT-2G` / `ZWRT-5G`（首次进后台后配置 WPA2/WPA3 密码）
@@ -216,11 +218,16 @@ dmesg | grep -Ei 'mt7916|woe|rtl8221|npu|flowtable|fttr'
 检查下行 FTTR 下联光组件（profile 默认包含 `zte-g7615-fttr-olt`）：
 ```sh
 /etc/init.d/zte-g7615-fttr status 2>/dev/null || ps | grep -E 'xpondrvARM32|ux3326' | grep -v grep
-cat /sys/bus/platform/drivers/g7615-fttr-fpga/*/status
-# 期望：loaded=1 done=1 bytes=3825788 err=0
+cat /sys/devices/platform/14f06000.fttr-fpga/status
+# 期望：busy=0 loaded=1 done=1 bytes=3789476 err=0
 logread | grep -E 'fttr|ux3326|xpon'
 ```
 如果要把子猫接到下行光口联调，确认 `mini-olt` 网口已 UP、UX3326 校准打印 `programmed 0x00..0x27` 且回读一致（出厂 LOID/SN 或 OLT 侧子猫准入参数按实际局端或子猫固件要求配置）。
+
+下行 FPGA 配置与校验要点（与上游 `docs/development/g7615-v1-fttr.md` 及原厂 `fpga_download.ko` 一致）：
+- FPGA 是 **GPIO 串行 bit-bang 配置**（不是 SSP1 SPI）：`PROG_B = p4-7`（`gpio3 15`）、`DIN = p1-7`（`gpio1 6`）、`CCLK = p1-9`（`gpio1 8`）；`p1-8` 保留给网络指示灯，`p2-3` 属于上行 `pon_ben`，不能用作 DONE。
+- 位流文件：`/lib/firmware/zte/g7615-v1-fpga/fpga_firmware_zg.bin`（3,789,476 B，SHA-256 `fcf018af2582e83d19a56c2107a320d3cc4a9897491357b830a956ee4ac114d1`）；驱动加载时会校验长度与 SHA-256（`verify=0` 模块参数可临时关闭用于实验）。
+- 配置完成后用 SSP0 CS0（`p1-0/p1-2/p1-3/p1-4`，枚举为 `spi1.0`，1 MHz mode 0）读 FPGA 寄存器确认：字地址 `0x0000` 版本（两次一致）、`0x0005 init_sta` 应满足掩码 `0x15`、`0x4035 gpon_initial_done` 的 bit0 置位、`0x4400 dtx_tx_cfg` 的 TXEN 位应为 0（禁光）。
 
 ### 步骤 B：写入闪存持久化（`sysupgrade`）
 
@@ -254,7 +261,18 @@ logread | grep -E 'fttr|ux3326|xpon'
      mount | grep -E 'ubi|rootfs'
      cat /proc/mtd
      ```
-   - **U-Boot 本地闪存引导**：在确认你的 U-Boot `nand read` / SPI-NAND 读取命令后，把 `0x01700000` 起始的内核读到 `0x88000000` 并执行 `bootm 0x88000000#conf@132SG`（具体 flash read 子命令以本机 U-Boot `help` 输出为准，首次手动验证成功前不要写入 `bootcmd`/`saveenv` 替换默认自启，保留手动 U-Boot 命令行可用性）。
+   - **U-Boot 本地闪存引导（已在本机原厂 U-Boot 2016.01 验证）**：重启后原厂 `bootzpon` 会失败并停在 `=>`，此时执行：
+     ```text
+     nand read 0x88000000 0x1700000 0x2000000
+     bootm 0x88000000#conf@132SG
+     ```
+     为了不用每次手敲，可以把这两步存成自定义宏（`saveenv` 保存；`do_settings` 不会清除它们）：
+     ```text
+     setenv nread nand read 0x88000000 0x1700000 0x2000000
+     setenv nboot bootm 0x88000000#conf@132SG
+     saveenv
+     ```
+     之后每次断电重启停在 `=>` 时输入 `run nread nboot` 即可从闪存启动 ZWRT。原厂 U-Boot 忽略 `bootcmd`，无法做到完全无人值守自启（需要换支持标准 `bootcmd` 的签名 U-Boot，如 Syzygy `M6.16-OPEN`）。
    - 后续系统内升级：在闪存里的 ZWRT 正常启动后，直接 LuCI「系统 → 备份与升级」或命令行 `sysupgrade /tmp/sysupgrade.bin`，`platform.sh` 识别到 `kernel` + `ubi` 会走标准 `nand_do_upgrade` 原位更新。
 
 ---

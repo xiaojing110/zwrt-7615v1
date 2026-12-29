@@ -17,6 +17,7 @@
  * zte-g7615-periph.ko /dev/peripheral ioctls 0x35/0x36.
  */
 
+#include <crypto/sha2.h>
 #include <linux/delay.h>
 #include <linux/firmware.h>
 #include <linux/io.h>
@@ -55,6 +56,18 @@
 
 #define FTTR_FPGA_FW_DEFAULT	"zte/g7615-v1-fpga/fpga_firmware_zg.bin"
 #define FTTR_FPGA_MAX_SIZE	(8 * 1024 * 1024)
+/* Stock G7615 V1 Pango bitstream (same image/digest as upstream g7615-fpga.c) */
+#define FTTR_FPGA_ZG_SIZE	3789476
+static const u8 fttr_fpga_zg_digest[SHA256_DIGEST_SIZE] = {
+	0xfc, 0xf0, 0x18, 0xaf, 0x25, 0x82, 0xe8, 0x3d,
+	0x19, 0xa5, 0x6c, 0x21, 0x07, 0xa3, 0x20, 0xd3,
+	0xcc, 0x4a, 0x98, 0x97, 0x49, 0x13, 0x57, 0xb8,
+	0x30, 0xa9, 0x56, 0xee, 0x4a, 0xc1, 0x14, 0xd1,
+};
+
+static bool fttr_fpga_verify = true;
+module_param_named(verify, fttr_fpga_verify, bool, 0644);
+MODULE_PARM_DESC(verify, "Verify FPGA bitstream size and SHA-256 (default: on)");
 
 static char fw_name_param[128] = "";
 module_param_string(fw_name, fw_name_param, sizeof(fw_name_param), 0644);
@@ -114,6 +127,23 @@ static int fttr_fpga_load(struct g7615_fpga *f)
 		ret = ret ? ret : -EFBIG;
 		dev_err(f->dev, "request_firmware %s failed: %d\n", f->fw_name, ret);
 		goto out;
+	}
+	if (fttr_fpga_verify) {
+		u8 digest[SHA256_DIGEST_SIZE];
+
+		if (fw->size != FTTR_FPGA_ZG_SIZE) {
+			dev_err(f->dev, "%s: unexpected size %zu (expected %d)\n",
+				f->fw_name, fw->size, FTTR_FPGA_ZG_SIZE);
+			ret = -EBADMSG;
+			goto out;
+		}
+		sha256(fw->data, fw->size, digest);
+		if (memcmp(digest, fttr_fpga_zg_digest, sizeof(digest))) {
+			dev_err(f->dev, "%s: SHA-256 mismatch, refusing to configure FPGA\n",
+				f->fw_name);
+			ret = -EBADMSG;
+			goto out;
+		}
 	}
 
 	/* Save and switch DIN/CCLK/PROG pins to GPIO mux (GPIO3/PROG may already be

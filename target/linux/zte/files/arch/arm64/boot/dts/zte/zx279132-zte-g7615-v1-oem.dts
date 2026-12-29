@@ -92,12 +92,19 @@
 	};
 
 	/*
-	 * Downlink FTTR mini-OLT hardware block (stock FPGA + UX3326):
-	 *  - FPGA configuration SPI on SSP1 (0x14f06000), pins p0-2/p0-4/p0-5
-	 *    mux=3 during download, restored afterwards (stock fpga_download.ko).
-	 *  - PROG_B = GPIO63 (p3-15), DONE = GPIO28 (p1-12), both GPIO mux=1.
-	 *  - FPGA post-config register port for /dev/peripheral ioctls 0x35/0x36
-	 *    is SSP0 CS0 (spi0.0, 14f05000, p1-0..p1-4, stock 25 MHz mode 0).
+	 * Downlink FTTR mini-OLT hardware block (Pango SRAM FPGA + UX3326 BoB),
+	 * pinout verified against stock fpga_download.ko and upstream
+	 * docs/development/g7615-v1-fttr.md:
+	 *  - FPGA configuration is GPIO bit-banged (NOT SSP1 SPI):
+	 *      PROG_B = p4-7 (<&gpio3 15>, GPIO3 bit 15, active-low)
+	 *      DIN    = p1-7 (<&gpio1 6>,  GPIO1 bit 6)
+	 *      CCLK   = p1-9 (<&gpio1 8>,  GPIO1 bit 8)
+	 *    p1-8 stays the network LED; p2-3 belongs to upstream pon_ben and is
+	 *    never used as FPGA DONE.
+	 *  - Post-config register port for /dev/peripheral ioctls 0x35/0x36 is
+	 *    SSP0 CS0 (p1-0/p1-2/p1-3/p1-4, enumerated spi1.0, 1 MHz mode 0).
+	 *  - reg[0]/reg[2] are kept for documentation only; the driver maps
+	 *    reg[1] (pinctrl 0x10e20000) and the GPIO banks directly.
 	 *  - UX3326 BoB on hardware i2c1 0x60 (p0-9 SCL / p0-10 SDA).
 	 */
 	fttr-fpga {
@@ -105,7 +112,6 @@
 		reg = <0x0 0x14f06000 0x0 0x1000>,
 		      <0x0 0x10e20000 0x0 0x1000>,
 		      <0x0 0x14f00000 0x0 0x1000>;
-		lsp1-clk-cfg = <0x3010f81b>;
 		firmware-name = "zte/g7615-v1-fpga/fpga_firmware_zg.bin";
 		status = "okay";
 	};
