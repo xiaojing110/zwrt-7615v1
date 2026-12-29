@@ -65,6 +65,7 @@ define Package/zte-g7615-fttr-olt/install
 	$(INSTALL_BIN) ./files/blobs/xpondrvARM32.bin $(1)$(OLT_DIR)/
 	$(INSTALL_DATA) ./files/blobs/libctsgw.so $(1)$(OLT_DIR)/lib/
 	$(CP) ./files/lib/* $(1)$(OLT_DIR)/lib/
+	chmod 0755 $(1)$(OLT_DIR)/lib/*.so*
 
 	(cd $(1)$(OLT_DIR)/lib && \
 		ln -sf ld-2.26.so ld-linux.so.3 && \
