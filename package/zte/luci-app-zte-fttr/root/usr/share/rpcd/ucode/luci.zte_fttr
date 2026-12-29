@@ -54,45 +54,6 @@ function has_g7615_fttr_dt() {
 		  access('/proc/device-tree/fttr-fpga'));
 }
 
-/* G7615 V1 downlink path: SRAM FPGA loader + stock xpondrv OLT engine */
-function read_g7615_fpga_status() {
-	const fd = popen('cat /sys/bus/platform/drivers/g7615-fttr-fpga/*/status 2>/dev/null', 'r');
-	if (!fd)
-		return '';
-	const raw = fd.read('all');
-	fd.close();
-	return clean_ascii(raw || '', 96);
-}
-
-function g7615_xpondrv_running() {
-	const fd = popen('pidof xpondrvARM32.bin 2>/dev/null', 'r');
-	if (!fd)
-		return false;
-	const raw = fd.read('all');
-	fd.close();
-	return length(trim(raw || '')) > 0;
-}
-
-/* G7615 V1 has no zte-fttrd: read UX3326 calibration + live DDM through the
- * bring-up helper (same register map/coefficients as zte-fttrd/ux3326.c). */
-function read_g7615_olt_json() {
-	if (!access('/usr/libexec/zte-g7615-fttr/ux3326-bringup', 'x'))
-		return null;
-	const fp = popen('/usr/libexec/zte-g7615-fttr/ux3326-bringup status-json 2>/dev/null', 'r');
-	if (!fp)
-		return null;
-	const raw = fp.read('all');
-	const rc = fp.close();
-	if (rc !== 0 || !raw || !length(trim(raw)))
-		return null;
-	try {
-		const parsed = json(raw);
-		if (type(parsed) == 'object')
-			return parsed;
-	} catch (e) {}
-	return null;
-}
-
 function has_pon_dual_bob() {
 	for (let base in [
 		'/sys/firmware/devicetree/base/soc/ethernet@19000000/pon',
@@ -147,6 +108,46 @@ function clean_ascii(s, max_len) {
 		cut--;
 	return substr(t, 0, cut);
 }
+
+/* G7615 V1 downlink path: SRAM FPGA loader + stock xpondrv OLT engine */
+function read_g7615_fpga_status() {
+	const fd = popen('cat /sys/bus/platform/devices/14f06000.fttr-fpga/status 2>/dev/null', 'r');
+	if (!fd)
+		return '';
+	const raw = fd.read('all');
+	fd.close();
+	return clean_ascii(raw || '', 96);
+}
+
+function g7615_xpondrv_running() {
+	const fd = popen('grep -l xpondrvARM32.bin /proc/[0-9]*/cmdline 2>/dev/null', 'r');
+	if (!fd)
+		return false;
+	const raw = fd.read('all');
+	fd.close();
+	return length(trim(raw || '')) > 0;
+}
+
+/* G7615 V1 has no zte-fttrd: read UX3326 calibration + live DDM through the
+ * bring-up helper (same register map/coefficients as zte-fttrd/ux3326.c). */
+function read_g7615_olt_json() {
+	if (!access('/usr/libexec/zte-g7615-fttr/ux3326-bringup', 'x'))
+		return null;
+	const fp = popen('/usr/libexec/zte-g7615-fttr/ux3326-bringup status-json 2>/dev/null', 'r');
+	if (!fp)
+		return null;
+	const raw = fp.read('all');
+	const rc = fp.close();
+	if (rc !== 0 || !raw || !length(trim(raw)))
+		return null;
+	try {
+		const parsed = json(raw);
+		if (type(parsed) == 'object')
+			return parsed;
+	} catch (e) {}
+	return null;
+}
+
 
 function read_int(path) {
 	const v = trim(readfile(path) || '');

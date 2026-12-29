@@ -1,0 +1,6 @@
+#!/bin/sh
+# Compatibility stub for stock xpondrvARM32.bin calls of the form:
+#   tso ledlib <code> 0
+# Stock 'tso' drives the ZTE management LED library; on ZWRT LEDs are owned by
+# the gpio-leds driver, so acknowledge and exit 0 without fighting them.
+exit 0

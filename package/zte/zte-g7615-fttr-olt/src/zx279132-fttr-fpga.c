@@ -310,8 +310,8 @@ static struct platform_driver fttr_fpga_driver = {
 	.driver = {
 		.name = "g7615-fttr-fpga",
 		.of_match_table = fttr_fpga_of_match,
-		.groups = fttr_fpga_groups,
 	},
+	.dev_groups = fttr_fpga_groups,
 };
 module_platform_driver(fttr_fpga_driver);
 

@@ -56,7 +56,8 @@ OLT_DIR:=/usr/libexec/zte-g7615-fttr
 
 define Package/zte-g7615-fttr-olt/install
 	$(INSTALL_DIR) $(1)$(KMOD_DIR) $(1)$(OLT_DIR)/lib $(1)/etc/init.d \
-		$(1)/etc/zte $(1)/lib/firmware/zte/g7615-v1-fpga
+		$(1)/etc/zte $(1)/lib/firmware/zte/g7615-v1-fpga $(1)/usr/sbin
+	$(INSTALL_BIN) ./files/tso $(1)/usr/sbin/tso
 
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/zx279132-fttr-fpga.ko $(1)$(KMOD_DIR)/
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/zte-g7615-periph.ko $(1)$(KMOD_DIR)/
