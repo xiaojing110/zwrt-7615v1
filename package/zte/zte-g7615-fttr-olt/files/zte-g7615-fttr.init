@@ -65,6 +65,11 @@ start_service() {
 	ip link set mini-olt promisc on 2>/dev/null || true
 	ip link set mini-olt up 2>/dev/null || true
 
+	# Stock xpondrv opens /dev/mem (DEVMEM=y); devtmpfs does not create the
+	# node on this kernel, so provide it explicitly.
+	[ -e /dev/mem ] || mknod /dev/mem c 1 1
+	chmod 0600 /dev/mem 2>/dev/null || true
+
 	procd_open_instance xpondrv
 	procd_set_param env LD_PRELOAD=
 	procd_set_param command "$LIB/ld-linux.so.3" "--library-path" "$LIB" "$BASE/xpondrvARM32.bin"
