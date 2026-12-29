@@ -219,15 +219,17 @@ dmesg | grep -Ei 'mt7916|woe|rtl8221|npu|flowtable|fttr'
 ```sh
 /etc/init.d/zte-g7615-fttr status 2>/dev/null || ps | grep -E 'xpondrvARM32|ux3326' | grep -v grep
 cat /sys/devices/platform/14f06000.fttr-fpga/status
-# 期望：busy=0 loaded=1 done=1 bytes=3789476 err=0
+# 期望：busy=0 loaded=1 done=-1 bytes=3825788 err=0
 logread | grep -E 'fttr|ux3326|xpon'
 ```
 如果要把子猫接到下行光口联调，确认 `mini-olt` 网口已 UP、UX3326 校准打印 `programmed 0x00..0x27` 且回读一致（出厂 LOID/SN 或 OLT 侧子猫准入参数按实际局端或子猫固件要求配置）。
 
-下行 FPGA 配置与校验要点（与上游 `docs/development/g7615-v1-fttr.md` 及原厂 `fpga_download.ko` 一致）：
-- FPGA 是 **GPIO 串行 bit-bang 配置**（不是 SSP1 SPI）：`PROG_B = p4-7`（`gpio3 15`）、`DIN = p1-7`（`gpio1 6`）、`CCLK = p1-9`（`gpio1 8`）；`p1-8` 保留给网络指示灯，`p2-3` 属于上行 `pon_ben`，不能用作 DONE。
-- 位流文件：`/lib/firmware/zte/g7615-v1-fpga/fpga_firmware_zg.bin`（3,789,476 B，SHA-256 `fcf018af2582e83d19a56c2107a320d3cc4a9897491357b830a956ee4ac114d1`）；驱动加载时会校验长度与 SHA-256（`verify=0` 模块参数可临时关闭用于实验）。
-- 配置完成后用 SSP0 CS0（`p1-0/p1-2/p1-3/p1-4`，枚举为 `spi1.0`，1 MHz mode 0）读 FPGA 寄存器确认：字地址 `0x0000` 版本（两次一致）、`0x0005 init_sta` 应满足掩码 `0x15`、`0x4035 gpon_initial_done` 的 bit0 置位、`0x4400 dtx_tx_cfg` 的 TXEN 位应为 0（禁光）。
+下行 FPGA 配置与校验要点（已按原厂 `fpga_download.ko` 的 `debugsw=0` 生产分支在本机实测）：
+- FPGA 配置走 **SSP1 SPI**（`0x14f06000`）：下载期间把 pinmux bank0 的 `p0-2/p0-4/p0-5` 设为 mux 3，并把 LSP1 CRM `0x14f00018` 写为 `0x3010f81b`，下载完恢复 pinmux。
+- `PROG_B = gpio3 15`（`p4-7`，驱动里以高电平脉冲释放）；`DONE = gpio1 12`（`p2-3`）已被上行 `pon_ben` 占用，拿不到，因此改用 SSP0 寄存器 `0x4035` 的 bit0 校验配置成功（实测读出 `0x01`）。
+- 位流文件：`/lib/firmware/zte/g7615-v1-fpga/fpga_firmware.bin`（3,825,788 B，SHA-256 `887b2c80aebcf624c77925ed047aaf30779729cad6ad0d832a436ed71f4d6706`）；驱动加载时会校验长度与 SHA-256（`verify=0` 模块参数可临时关闭用于实验）。
+- 配置完成后用 SSP0 CS0（`p1-0/p1-2/p1-3/p1-4`，枚举为 `spi1.0`，1 MHz mode 0）读 FPGA 寄存器确认（实测）：`0x0000` 版本 `0x20210528`（两次一致）、`0x0005 init_sta = 0x15`（掩码 `0x15` 满足）、`0x4035 gpon_initial_done = 0x01`（bit0 置位）、`0x4400 dtx_tx_cfg = 0x05`（TXEN 为 0，禁光）。
+- 原厂代码里的 GPIO bit-bang 分支（`PROG_B p4-7 / DIN p1-7 / CCLK p1-9`，`debugsw=1`）在本机 vid=91 上**不能**完成配置（实测读寄存器全 `0xffffffff`），不要用它；上游 `docs/development/g7615-v1-fttr.md` 记录的 GPIO 引脚只适用于其 CT105 样机调试。
 
 ### 步骤 B：写入闪存持久化（`sysupgrade`）
 

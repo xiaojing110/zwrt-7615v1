@@ -92,19 +92,18 @@
 	};
 
 	/*
-	 * Downlink FTTR mini-OLT hardware block (Pango SRAM FPGA + UX3326 BoB),
-	 * pinout verified against stock fpga_download.ko and upstream
-	 * docs/development/g7615-v1-fttr.md:
-	 *  - FPGA configuration is GPIO bit-banged (NOT SSP1 SPI):
-	 *      PROG_B = p4-7 (<&gpio3 15>, GPIO3 bit 15, active-low)
-	 *      DIN    = p1-7 (<&gpio1 6>,  GPIO1 bit 6)
-	 *      CCLK   = p1-9 (<&gpio1 8>,  GPIO1 bit 8)
-	 *    p1-8 stays the network LED; p2-3 belongs to upstream pon_ben and is
-	 *    never used as FPGA DONE.
+	 * Downlink FTTR mini-OLT hardware block (Pango SRAM FPGA + UX3326 BoB).
+	 * Verified against stock fpga_download.ko (debugsw=0 production branch):
+	 *  - FPGA configuration uses SSP1 SPI @ 0x14f06000: pinmux bank0 switches
+	 *    p0-2/p0-4/p0-5 to mux 3 during download and restores afterwards; the
+	 *    LSP1 CRM register at 0x14f00018 is set to 0x3010f81b while clocking.
+	 *    (The GPIO bit-bang branch in stock code is debugsw=1 only and did not
+	 *    configure this vid=91 board.)
+	 *  - PROG_B = gpio3 15 (p4-7, active-high GPIO value in driver), DONE =
+	 *    gpio1 12 (p2-3) which is owned by upstream pon_ben and therefore
+	 *    unavailable; success is verified via SSP0 register 0x4035 instead.
 	 *  - Post-config register port for /dev/peripheral ioctls 0x35/0x36 is
 	 *    SSP0 CS0 (p1-0/p1-2/p1-3/p1-4, enumerated spi1.0, 1 MHz mode 0).
-	 *  - reg[0]/reg[2] are kept for documentation only; the driver maps
-	 *    reg[1] (pinctrl 0x10e20000) and the GPIO banks directly.
 	 *  - UX3326 BoB on hardware i2c1 0x60 (p0-9 SCL / p0-10 SDA).
 	 */
 	fttr-fpga {
@@ -112,7 +111,10 @@
 		reg = <0x0 0x14f06000 0x0 0x1000>,
 		      <0x0 0x10e20000 0x0 0x1000>,
 		      <0x0 0x14f00000 0x0 0x1000>;
-		firmware-name = "zte/g7615-v1-fpga/fpga_firmware_zg.bin";
+		lsp1-clk-cfg = <0x3010f81b>;
+		prog-b-gpios = <&gpio3 15 GPIO_ACTIVE_HIGH>;
+		done-gpios = <&gpio1 12 GPIO_ACTIVE_HIGH>;
+		firmware-name = "zte/g7615-v1-fpga/fpga_firmware.bin";
 		status = "okay";
 	};
 
@@ -286,10 +288,6 @@
 &pon_port {
 	txp-gpios = <&gpio2 2 GPIO_ACTIVE_LOW>;
 	opsd-gpios = <&gpio2 1 GPIO_ACTIVE_LOW>;
-};
-
-&ssp0_pins {
-	pins = "p1-0", "p1-2", "p1-3", "p1-4";
 };
 
 &ssp0 {

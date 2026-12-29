@@ -77,7 +77,6 @@ define Package/zte-g7615-fttr-olt/install
 		ln -sf librt-2.26.so librt.so.1)
 
 	$(INSTALL_DATA) ./files/blobs/fpga_firmware.bin $(1)/lib/firmware/zte/g7615-v1-fpga/fpga_firmware.bin
-	$(INSTALL_DATA) ./files/blobs/fpga_firmware_zg.bin $(1)/lib/firmware/zte/g7615-v1-fpga/fpga_firmware_zg.bin
 	$(INSTALL_DATA) ./files/blobs/bob_ux3326.bin $(1)/etc/zte/bob_ux3326.bin
 	$(INSTALL_BIN) ./files/zte-g7615-fttr.init $(1)/etc/init.d/zte-g7615-fttr
 endef
