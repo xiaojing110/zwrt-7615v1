@@ -54,6 +54,25 @@ function has_g7615_fttr_dt() {
 		  access('/proc/device-tree/fttr-fpga'));
 }
 
+/* G7615 V1 downlink path: SRAM FPGA loader + stock xpondrv OLT engine */
+function read_g7615_fpga_status() {
+	const fd = popen('cat /sys/bus/platform/drivers/g7615-fttr-fpga/*/status 2>/dev/null', 'r');
+	if (!fd)
+		return '';
+	const raw = fd.read('all');
+	fd.close();
+	return clean_ascii(raw || '', 96);
+}
+
+function g7615_xpondrv_running() {
+	const fd = popen('pidof xpondrvARM32.bin 2>/dev/null', 'r');
+	if (!fd)
+		return false;
+	const raw = fd.read('all');
+	fd.close();
+	return length(trim(raw || '')) > 0;
+}
+
 /* G7615 V1 has no zte-fttrd: read UX3326 calibration + live DDM through the
  * bring-up helper (same register map/coefficients as zte-fttrd/ux3326.c). */
 function read_g7615_olt_json() {
@@ -775,8 +794,12 @@ const methods = {
 			for (let o in onus)
 				o.web = web_by_sn[o.sn] ?? { ip: '', path: '/', source: '' };
 
+			const hw_kind = (has_companion_fttr_dt() || access('/sys/class/net/fttr0')) ? 'zx279201' :
+				(has_g7615_fttr_dt() ? 'g7615-fpga' : 'none');
+
 			return {
 				supported: hw_supported,
+				hw_kind: hw_kind,
 				service_running: type(daemon) == 'object',
 				board_model: trim(readfile('/tmp/sysinfo/model') || 'ZTE ZXHN G7615AV5'),
 				config: cfg,
@@ -809,7 +832,10 @@ const methods = {
 					/* Upstream bandwidth allocation in effect */
 					dba_mode_active: (daemon?.dba_mode_active in [ 'hw', 'static', 'none' ]) ? daemon.dba_mode_active : null,
 					dba_fallback_reason: clean_ascii(daemon?.dba_fallback_reason || '', 32),
-					dba_fallbacks: +(daemon?.dba?.fallbacks || 0)
+					dba_fallbacks: +(daemon?.dba?.fallbacks || 0),
+					/* G7615 V1: FPGA bitstream loader + xpondrv OLT engine state */
+					fpga_status: (hw_kind == 'g7615-fpga') ? read_g7615_fpga_status() : '',
+					xpondrv_running: (hw_kind == 'g7615-fpga') ? g7615_xpondrv_running() : false
 				},
 				onus: onus
 			};
