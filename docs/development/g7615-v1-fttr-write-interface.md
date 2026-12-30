@@ -100,3 +100,40 @@ fttr-ctl init                      # 等 xpondrv 就绪后开光 + 开启全部 
   `libctsgw.so` 插件接口发送的 OLT 链路激活/协议配置序列（`oltPonLinkActive`、
   `oltPonLinkSetProtocolPara` 等），或确认华为从猫的 PON 制式是否与本机下行
   OLT 一致。
+
+## 5. 子猫上线与 working 状态（后续实测）
+
+使用未 strip 的 `xpondrvARM32.bin`（含 `.symtab`/`.strtab`，仓库里的
+`files/blobs/xpondrvARM32.bin` 即为该版本）后，xpondrv 的 SysV 命令队列可以
+通过内置 mini-C 符号解析器直接调用内部函数。关键发现：
+
+- SysV 队列 key `1107492865`，`msqid` 动态；ARM32 的 `msgsnd` 系统调用号是
+  **301**（不是 242）。命令格式：`:shell命令;` 走 `system()`，其他走 mini-C
+  解析器（例如 `{Get_Chip_Name();}`、`{SetMacOnuStateActive(0,1);}`）。
+- 符号解析器使用的当前符号表指针在 BSS `0x7d8948`，初始为 0；需要把它设为
+  `0x7d8940`（已加载 ELF 链表头）才能解析符号。
+- 原厂 `miniolt`/`fttr` 启动时会设置以下状态，缺失时 OLT MAC 虽能发现 SN
+  （`msg 0x05` count=1），但 SN 事件不会进入加网/激活流程：
+  - `GetLineCardStatus()` 全局字节 `0x7d8f48` = 1（`procOltRecvOnuSnMsg()`
+    在 `GetLineCardStatus()!=1 && getMuxOnuRegTestMode()==0` 时直接丢弃 SN
+    事件）；
+  - `setAuthModeAllSn(1)` 全局字节 `0x7ef348` = 1；
+  - `Sub_SetLinkConfigAddTmpOnu(link, 1)` 设置链路配置字节
+    `0x82c964 + link*0x3e + 0x5ac01`（link 0 即 `0x887565`）= 1。
+- 本地 ONU 表指针在 `0x7e9ff0`，每项 `0x1bc` 字节；host ONU 1 在表头。
+  已实测 `addOnuToMacAndTable(0, sn, 0, 0)`（sn 为 8 字节 SN）会把子猫加入
+  本地 ONU 表（SN 在项内 `+5`，used 在 `+0x1ad`），并且 `getWorkingOnuCnt(0)`
+  会短暂变为 1；但 xpondrv 随后会崩溃/重启，本地项的状态字段
+  `+0xf1`（6=working）、MAC ID `+0x19b`、有效标志 `+0x19d` 尚未被完整设置。
+- `autoConfigOnuService(link, host_onu)` 是原厂自动配置 T-CONT/GEM/OMCI 的入口
+  （内部调用 `add_tcont_mac`、`add_unicast_gemPort_mac`、
+  `testCfgOnuOmciService`），但要求 `getMacIdByMuxMap(link, host_onu)` 返回
+  非广播 MAC ID；目前本地项 `+0x19d=0`、`+0x19b=0xff`，所以直接调用会提前
+  返回。手工补齐这两个字段后再调用 `autoConfigOnuService(0,1)` 仍会导致
+  xpondrv 崩溃，说明还缺少原厂 `miniolt`/`fttr` 的完整 T-CONT/GEM/OMCI
+  配置顺序。
+
+当前设备状态：`xpondrv` 可稳定运行，华为 GPON 子猫可被发现（`msg 0x05`
+count=1，SN `48575443d0c6e7b3`），但 `working=0`；需要继续复现原厂
+`miniolt`/`fttr` 在子猫上线后的 T-CONT/GEM/OMCI 配置序列，才能让子猫进入
+working 状态并稳定转发业务。

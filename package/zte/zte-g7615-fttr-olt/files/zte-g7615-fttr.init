@@ -81,8 +81,37 @@ start_service() {
 	# Stock xpondrv leaves the downlink transmitter disabled (FPGA dtx_tx_cfg
 	# bit1 txen=0) and waits for its management daemon to enable TX and SN
 	# acquisition.  On this board there is no stock fttr/miniolt daemon, so
-	# apply the two stock write-interface calls once the UDP socket is up.
+	# apply the stock write-interface calls once the UDP socket is up.
+	#
+	# Before enabling TX/SN we also have to put xpondrv into the state the
+	# stock daemon normally sets up: line-card in service, auth-mode "all SN",
+	# and the per-link "allow temporary ONU" flag.  Without these, the OLT
+	# MAC still reports the ONU SN (msg 0x05 count=1) but the SN-received
+	# handler never adds/activates it (working=0).  Addresses are fixed
+	# because xpondrvARM32.bin is ET_EXEC.
+	set_olt_flags() {
+		local pid="" p c
+		for p in /proc/[0-9]*; do
+			[ -r "$p/cmdline" ] || continue
+			c="$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)"
+			case "$c" in
+				*xpondrvARM32.bin*) pid="${p#/proc/}"; break ;;
+			esac
+		done
+		[ -n "$pid" ] || return 1
+		printf '\001' > /tmp/.fttr_one
+		dd if=/tmp/.fttr_one of="/proc/$pid/mem" bs=1 seek=$((0x7d8f48)) conv=notrunc 2>/dev/null
+		dd if=/tmp/.fttr_one of="/proc/$pid/mem" bs=1 seek=$((0x7ef348)) conv=notrunc 2>/dev/null
+		dd if=/tmp/.fttr_one of="/proc/$pid/mem" bs=1 seek=$((0x887565)) conv=notrunc 2>/dev/null
+		rm -f /tmp/.fttr_one
+		return 0
+	}
+
 	(
+		for i in $(seq 1 60); do
+			set_olt_flags && break
+			sleep 1
+		done
 		"$BASE/fttr-ctl" init >/dev/null 2>&1
 	) &
 }
