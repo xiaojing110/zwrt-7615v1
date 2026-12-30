@@ -151,3 +151,38 @@ working 状态并稳定转发业务。
   仍为 0（used=1、macid=0xff）。说明补齐 line-card/auth/add-tmp-ONU 三元状态
   后，内部状态机能把子猫推进到 working，但随即崩溃——剩余缺口仍是原厂
   `miniolt`/`fttr` 的 T-CONT/GEM/OMCI 配置序列（缺它时 working 态不稳）。
+  > 更正：见第 7 节——上面这次 `getWorkingOnuCnt()` 的返回值是 mini-C 符号
+  > 地址偏差导致的误判（实际调到了别的函数），该次崩溃也是同一原因。
+
+## 7. mini-C 符号地址偏差（+0x10000）与修正
+
+- 用 procd 的 `procd_set_param limits core="unlimited"` 打开 core dump
+  （`/proc/sys/kernel/core_pattern=/tmp/%e.%t.%p.%s.core`）后，触发了一次崩溃并
+  拿到 core：崩溃线程 `pc=0xc94134`（落在 .rodata 字符串中）、`lr=0x1686a0`
+  （`call_outer_fun` 的 `blx r4` 返回点）、`r4=0x476060`。
+- 原因：`parse_symbol()` 的符号地址公式是
+  `addr = st_value - node[0x34] + node[0x2c]`；xpondrv 的 ELF node 上
+  `node[0x2c]=0x10000`（映射基址）而 `node[0x34]=0`，于是所有符号都被加上了
+  `+0x10000`：`testSetOnuWorking`(0x466060) 被解析成 0x476060（rodata 字符串）
+  → `blx` 跳到数据区 SIGSEGV。修正：把 node+0x34 写成 0x10000
+  （`head=*(u32*)0x7d8940; *(u32*)(head+0x34)=0x10000`）后 `{Get_Chip_Name();}`
+  返回 2（正确），`getWorkingOnuCnt(0)`=0、`isOltPonLinkActive(0)`=1、
+  `isAuthModeAllSn()`=1、`getBroadCastOnuId(0)`=0xff、`getMacIdByMuxMap(0,1)`=0xff。
+  此前所有 mini-C 调用的返回值都要按此更正（例如 `getWorkingOnuCnt` 实际调到了
+  `checkIsTurnOffLaserAlwaysOn`、`isOltPonLinkActive` 实际调到了 `AddTcontParameter`）。
+- 修正符号后用 mini-C 走通了「手工做 ONU 上线配置」的前几步（均在 1 台设备上实测）：
+  1. `testSetOnuWorking(0,1)` → 本地 ONU 项 `+0xf1`=6，`getWorkingOnuCnt(0)`=1，
+     `msg 0x05` 的 working=1；xpondrv 不崩。
+  2. `testAddMuxOnu(0,1,1,sn_ptr)`（type=1，sn 为 8 字节）→ `getMacIdByMuxMap(0,1)`=1，
+     `msg 0x05` state 从 255 变 1。
+  3. `getFirstServiceAllocIdInOnuTbl(0,1,&out)`→ret 0、out=0x100；
+     `getFirstGemportIdInOnuTbl(0,1,&out)`→ret 0、out=0x100。
+  4. `autoConfigOnuService(0,1)` 真正执行 `testCfgOnuOmciService`：依次
+     `Sub_ResetMib` → `Sub_CreateMacBdgSrvPrf` → `Sub_SetTcont` →
+     `Sub_CreateGemPort` → `Sub_CreateGemItwTP` → `Sub_CreateMacBdgPortCfgData`
+     → `Sub_CreateVlanTagFltData`，不崩。
+  5. 再调 `testSetOnuWorking(0,1)` 后本地项 `+0xf1` 变 2（不再是 6），
+     `getWorkingOnuCnt(0)`=0；`mini-olt` RX 仍为 0（ONU 侧 OMCI 没有回包）。
+- 结论：此前“working 后崩”的观察是符号地址偏差造成的误操作；修正符号后
+  xpondrv 可以稳定接受上述「手工配置」调用而不再崩溃。剩余问题变成：真正的
+  OMCI 交互（`mini-olt` RX=0，OMCI 无回包）以及从当前中间态回到 working。
