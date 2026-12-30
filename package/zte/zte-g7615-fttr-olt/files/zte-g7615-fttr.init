@@ -108,14 +108,29 @@ start_service() {
 	}
 
 	(
-		for i in $(seq 1 60); do
-			set_olt_flags && break
-			sleep 1
+		last_pid=""
+		while true; do
+			pid=""
+			for p in /proc/[0-9]*; do
+				[ -r "$p/cmdline" ] || continue
+				c="$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)"
+				case "$c" in
+					*xpondrvARM32.bin*) pid="${p#/proc/}"; break ;;
+				esac
+			done
+			if [ -n "$pid" ] && [ "$pid" != "$last_pid" ]; then
+				set_olt_flags
+				"$BASE/fttr-ctl" init >/dev/null 2>&1
+				last_pid="$pid"
+			fi
+			sleep 2
 		done
-		"$BASE/fttr-ctl" init >/dev/null 2>&1
 	) &
+	echo $! > /var/run/zte-g7615-fttr.watchdog
 }
 
 stop_service() {
+	[ -f /var/run/zte-g7615-fttr.watchdog ] && kill "$(cat /var/run/zte-g7615-fttr.watchdog)" 2>/dev/null
+	rm -f /var/run/zte-g7615-fttr.watchdog
 	[ -d /sys/class/net/mini-olt ] && ip link set mini-olt down 2>/dev/null || true
 }
