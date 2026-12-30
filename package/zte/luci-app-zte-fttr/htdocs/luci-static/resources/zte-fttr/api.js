@@ -267,14 +267,11 @@ var upstreamErrors = {
 function upstreamPath(data) {
 	var cfg = (data && data.config) || {};
 	var olt = (data && data.olt) || {};
-	var dp = (data && data.datapath) || {};
 
 	if (data && data.hw_kind == 'g7615-fpga') {
 		if (!olt.xpondrv_running)
 			return { tone: 'muted', text: 'xpondrv 未运行' };
-		if (dp.in_br_lan)
-			return { tone: 'ok', text: 'CPU 转发（mini-olt → br-lan）' };
-		return { tone: 'warn', text: 'CPU 转发（mini-olt 未桥接 br-lan）' };
+		return { tone: 'ok', text: 'CPU 转发（xpondrv OLT）' };
 	}
 
 	if (olt.hw_upstream_active == null)
