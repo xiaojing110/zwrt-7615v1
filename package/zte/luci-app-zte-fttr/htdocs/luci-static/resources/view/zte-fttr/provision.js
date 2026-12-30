@@ -288,7 +288,7 @@ return view.extend({
 				]),
 				E('div', { 'class': 'zfttr-form' }, [
 					E('div', { 'class': 'zfttr-row' }, [ E('label', {}, '启用 FTTR 下行光口'), enInput ]),
-					E('div', { 'class': 'zfttr-row' }, [ E('label', {}, (data.hw_kind == 'g7615-fpga') ? '自动桥接 mini-olt 至 br-lan' : '自动桥接 fttr0 至 br-lan'), brInput ]),
+					E('div', { 'class': 'zfttr-row' }, [ E('label', {}, '自动桥接 fttr0 至 br-lan'), brInput ]),
 					E('div', { 'class': 'zfttr-row' }, [ E('label', {}, '允许不同从光猫间二层互访'), hpInput ]),
 					E('div', { 'class': 'zfttr-row' }, [ E('label', {}, (data.hw_kind == 'g7615-fpga') ? '从光猫上行硬件转发（G7615 V1 由 xpondrv 用户态转发，无 NPU 直转）' : '从光猫上行硬件转发（NPU 直转，不经 CPU；默认开启）'), upInput ]),
 					E('div', { 'class': 'zfttr-row' }, [ E('label', {}, '从光猫上行当前路径'), api.pill(upPath.tone, upPath.text) ]),

@@ -1012,39 +1012,25 @@ const methods = {
 			uci.set('zte_fttr', 'global', 'iptv_vlan', '' + (+(p.iptv_vlan ?? 0)));
 			uci.commit('zte_fttr');
 
-			/* Synchronize the FTTR conduit membership in br-lan on both enable AND
-			 * disable of auto_bridge.  G7615 V1 uses the mini-olt dummy conduit,
-			 * other FTTR boards use fttr0. */
+			/* Synchronize fttr0 membership in br-lan on both enable AND disable of auto_bridge (fixes R19-BUG-03) */
 			if (uci.load('network')) {
 				let net_changed = false;
 				uci.foreach('network', 'device', (s) => {
 					if (s.name != 'br-lan')
 						return;
 					const ports = (type(s.ports) == 'array') ? [ ...s.ports ] : [];
-					const is_g7615 = has_g7615_fttr_dt();
-					const conduit = is_g7615 ? 'mini-olt' : 'fttr0';
-					const next = [];
-					for (let pt in ports) {
-						if (is_g7615 && pt == 'fttr0') {
-							net_changed = true;
-							continue;
-						}
-						push(next, pt);
-					}
-					const has_conduit = (conduit in next);
-					if (p.auto_bridge && !has_conduit) {
-						push(next, conduit);
+					const has_fttr = ('fttr0' in ports);
+					if (p.auto_bridge && !has_fttr) {
+						push(ports, 'fttr0');
+						uci.set('network', s['.name'], 'ports', ports);
 						net_changed = true;
-					} else if (!p.auto_bridge && has_conduit) {
+					} else if (!p.auto_bridge && has_fttr) {
 						const filtered = [];
-						for (let pt in next)
-							if (pt != conduit) push(filtered, pt);
+						for (let pt in ports)
+							if (pt != 'fttr0') push(filtered, pt);
 						uci.set('network', s['.name'], 'ports', filtered);
 						net_changed = true;
-						return;
 					}
-					if (net_changed)
-						uci.set('network', s['.name'], 'ports', next);
 				});
 				if (net_changed) {
 					uci.commit('network');
