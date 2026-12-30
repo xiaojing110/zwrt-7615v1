@@ -59,7 +59,8 @@ FPGA 字地址 `0x4400`（`dtx_tx_cfg`，原厂寄存器描述见 `g_ponmac_gpon
 
 | msg_id | 名称 | in_len | out_len | 说明 |
 | --- | --- | --- | --- | --- |
-| `0x05` | get_onu_state | 8 | 0x58c | `u32 status, u32 count, u32 working`，随后 `count` 条 0x2c 字节记录（`record[0..7]=SN`，`record[8]=state`） |
+| `0x01` | omci_get_optical_info | 8（SN） | 0x18 | `u32 status` + 5 个 u32（OMCI 光信息查询，需 ONU 处于 O5） |
+| `0x05` | get_onu_state | 8 | 0x58c | `u32 status, u32 count, u32 working`，随后 `count` 条 0x2c 字节记录（`record[0..7]=SN`，`record[8]=OLT MAC 状态`，`record[0x0c]=online/working 标志`，`record[0x18]=映射状态`） |
 | `0x06` | get_miniolt_optical_module_info | 0 | 0x18 | 光模块信息 |
 | `0x07` | get_miniolt_pm_info | 0 | 0x30 | PM 统计 |
 | `0x09` | omci_get_onu_cpu_mem_usage | 8 | 0x0c | ONU CPU/内存 |
@@ -174,7 +175,7 @@ working 状态并稳定转发业务。
   1. `testSetOnuWorking(0,1)` → 本地 ONU 项 `+0xf1`=6，`getWorkingOnuCnt(0)`=1，
      `msg 0x05` 的 working=1；xpondrv 不崩。
   2. `testAddMuxOnu(0,1,1,sn_ptr)`（type=1，sn 为 8 字节）→ `getMacIdByMuxMap(0,1)`=1，
-     `msg 0x05` state 从 255 变 1。
+     `msg 0x05` 的 `record[8]`（OLT MAC 状态）从 0xff 变 1。
   3. `getFirstServiceAllocIdInOnuTbl(0,1,&out)`→ret 0、out=0x100；
      `getFirstGemportIdInOnuTbl(0,1,&out)`→ret 0、out=0x100。
   4. `autoConfigOnuService(0,1)` 真正执行 `testCfgOnuOmciService`：依次
