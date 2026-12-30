@@ -137,3 +137,17 @@ fttr-ctl init                      # 等 xpondrv 就绪后开光 + 开启全部 
 count=1，SN `48575443d0c6e7b3`），但 `working=0`；需要继续复现原厂
 `miniolt`/`fttr` 在子猫上线后的 T-CONT/GEM/OMCI 配置序列，才能让子猫进入
 working 状态并稳定转发业务。
+
+## 6. 启动时的状态复现与 watchdog
+
+- `zte-g7615-fttr.init` 启动 xpondrv 后，由 `fttr-watchdog.sh`（独立 procd
+  instance，避免 `( ... ) &` 子 shell 阻塞 rc.common 的 start 调用）轮询
+  xpondrv PID：每次 PID 变化就写 `0x7d8f48=1`、`0x7ef348=1`、`0x887565=1`
+  并执行 `fttr-ctl init`（msg 0x0e 开光 + msg 0x0f 全量 SN 许可）。
+- 重启流程实测：service start 约 50 秒后 `msg 0x05` 重新出现子猫
+  （count=1、state=255）。期间曾观察到一次 `getWorkingOnuCnt(0)` 返回 1
+  （本地 ONU 项 `+0xf1` 短暂到 6，即 working），紧接着 xpondrv 崩到
+  crash loop（7 crashes）被 procd 停止；之后再 restart，本地项 `+0xf1`
+  仍为 0（used=1、macid=0xff）。说明补齐 line-card/auth/add-tmp-ONU 三元状态
+  后，内部状态机能把子猫推进到 working，但随即崩溃——剩余缺口仍是原厂
+  `miniolt`/`fttr` 的 T-CONT/GEM/OMCI 配置序列（缺它时 working 态不稳）。
