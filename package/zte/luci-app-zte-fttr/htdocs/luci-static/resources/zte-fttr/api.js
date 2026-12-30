@@ -219,6 +219,18 @@ function fmtDbm(v, online, noLight) {
 	return (noLight || n !== null) ? '无光' : '暂无读数';
 }
 
+/* G7615 V1 (FPGA + xpondrv) does not report per-ONU optical power until the
+ * ONU completes OMCI/ranging; distinguish "not measured yet" from a real 0. */
+function fmtOptical(v, online, hw_kind) {
+	if (hw_kind == 'g7615-fpga') {
+		var n = dbmNumber(v);
+		if (n !== null && n > -39.5)
+			return n.toFixed(2) + ' dBm';
+		return online ? '未上报' : '未测距';
+	}
+	return fmtDbm(v, online);
+}
+
 function fmtBytes(n) {
 	var v = Number(n);
 	if (!isFinite(v) || v <= 0) return '0 B';
@@ -255,6 +267,15 @@ var upstreamErrors = {
 function upstreamPath(data) {
 	var cfg = (data && data.config) || {};
 	var olt = (data && data.olt) || {};
+	var dp = (data && data.datapath) || {};
+
+	if (data && data.hw_kind == 'g7615-fpga') {
+		if (!olt.xpondrv_running)
+			return { tone: 'muted', text: 'xpondrv 未运行' };
+		if (dp.in_br_lan)
+			return { tone: 'ok', text: 'CPU 转发（mini-olt → br-lan）' };
+		return { tone: 'warn', text: 'CPU 转发（mini-olt 未桥接 br-lan）' };
+	}
 
 	if (olt.hw_upstream_active == null)
 		return { tone: 'muted', text: '未知（服务未运行）' };
@@ -344,9 +365,9 @@ function renderTopologySvg(data, selectedSn, onSelectOnu) {
 			fill: 'var(--zfttr-surface)', stroke: oltColor, 'stroke-width': 2.2
 		}),
 		svgEl('text', { x: 372, y: midY - 20, 'text-anchor': 'middle', fill: 'var(--zfttr-text)', 'font-size': 13, 'font-weight': 700 }, [ data.board_model || 'G7615AV5 主网关' ]),
-		svgEl('text', { x: 372, y: midY - 2, 'text-anchor': 'middle', fill: 'var(--zfttr-accent)', 'font-size': 11, 'font-weight': 600 }, [ 'ZX279201 OLT + UX3326 (fttr0)' ]),
+		svgEl('text', { x: 372, y: midY - 2, 'text-anchor': 'middle', fill: 'var(--zfttr-accent)', 'font-size': 11, 'font-weight': 600 }, [ (data.hw_kind == 'g7615-fpga') ? 'SRAM FPGA + UX3326 (mini-olt)' : 'ZX279201 OLT + UX3326 (fttr0)' ]),
 		svgEl('text', { x: 372, y: midY + 15, 'text-anchor': 'middle', fill: 'var(--zfttr-muted)', 'font-size': 11 }, [ '1490nm TX: ' + fmtDbm(olt.tx_dbm) ]),
-		svgEl('text', { x: 372, y: midY + 31, 'text-anchor': 'middle', fill: 'var(--zfttr-muted)', 'font-size': 10.5 }, [ '0-CPU ZFP+0x0c | 在线 ' + (olt.online_count || 0) + ' 台' ])
+		svgEl('text', { x: 372, y: midY + 31, 'text-anchor': 'middle', fill: 'var(--zfttr-muted)', 'font-size': 10.5 }, [ ((data.hw_kind == 'g7615-fpga') ? 'xpondrv 用户态转发' : '0-CPU ZFP+0x0c') + ' | 在线 ' + (olt.online_count || 0) + ' 台' ])
 	]));
 
 	/* Trunk Fiber Master -> 1:N Optical Splitter */
@@ -389,7 +410,7 @@ function renderTopologySvg(data, selectedSn, onSelectOnu) {
 		}));
 
 		var distTxt = (o.online && o.distance_m > 0) ? (o.distance_m.toFixed(1) + 'm | ') : '';
-		var pwrTxt = o.online ? (distTxt + fmtDbm(o.onu_rx_dbm, true)) : (o.blocked ? '已隔离' : offlineText(o.offline_reason));
+		var pwrTxt = o.online ? (distTxt + fmtOptical(o.onu_rx_dbm, true, data.hw_kind)) : (o.blocked ? '已隔离' : ((data.hw_kind == 'g7615-fpga' && o.state) ? o.state : offlineText(o.offline_reason)));
 		var titleName = o.display_name || o.alias || o.sn || 'ONU';
 		var subLabel = (o.model && o.model !== titleName) ? o.model : (o.sn || 'ONU');
 		var g = svgEl('g', { 'class': 'zfttr-node-box' }, [
@@ -485,6 +506,7 @@ return baseclass.extend({
 	oltAction: callOltAction,
 	validDbm: validDbm,
 	fmtDbm: fmtDbm,
+	fmtOptical: fmtOptical,
 	fmtBytes: fmtBytes,
 	offlineText: offlineText,
 	pill: pill,

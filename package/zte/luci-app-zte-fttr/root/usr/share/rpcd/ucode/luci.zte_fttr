@@ -150,22 +150,66 @@ function read_g7615_olt_json() {
 
 
 /* G7615 V1: xpondrv exposes the OLT ONU list over its stock UDP command
- * interface (msg 0x05). fttr-ctl wraps that interface and prints JSON. */
+ * interface (msg 0x05).  The per-ONU record is 0x2c bytes:
+ *   [0..7] SN, [8] OLT MAC state (0xff=absent, 1=discovered),
+ *   [0x0c] online/working flag, [0x18] mapped state.
+ * Read the raw hex reply so the result is correct even with the old
+ * fttr-ctl binary already installed on the device. */
+function g7615_hexval(c) {
+	if (c >= 48 && c <= 57) return c - 48;
+	if (c >= 97 && c <= 102) return c - 87;
+	if (c >= 65 && c <= 70) return c - 55;
+	return -1;
+}
+
 function read_g7615_onus() {
 	const bin = '/usr/libexec/zte-g7615-fttr/fttr-ctl';
 	if (!access(bin, 'x'))
 		return [];
-	const fp = popen(bin + ' onus 2>/dev/null', 'r');
+	const fp = popen(bin + ' query 5 0000000000000000 2>/dev/null', 'r');
 	if (!fp)
 		return [];
 	const raw = fp.read('all');
 	fp.close();
-	try {
-		const parsed = json(raw);
-		if (type(parsed) == 'array')
-			return parsed;
-	} catch (e) {}
-	return [];
+	const bytes = [];
+	for (let line in split(raw || '', '\n')) {
+		line = trim(line);
+		if (!match(line, /^[0-9a-fA-F]{2}([ ]+[0-9a-fA-F]{2})*$/))
+			continue;
+		for (let tok in split(line, ' ')) {
+			if (length(tok) != 2)
+				continue;
+			const hi = g7615_hexval(ord(tok, 0));
+			const lo = g7615_hexval(ord(tok, 1));
+			if (hi >= 0 && lo >= 0)
+				push(bytes, (hi << 4) | lo);
+		}
+	}
+	if (length(bytes) < 12)
+		return [];
+	const count = bytes[4] | (bytes[5] << 8) | (bytes[6] << 16) | (bytes[7] << 24);
+	const onus = [];
+	for (let i = 0; i < count && i < 256; i++) {
+		const base = 12 + i * 44;
+		if (base + 44 > length(bytes))
+			break;
+		let sn = '';
+		for (let j = 0; j < 8; j++)
+			sn += sprintf('%02x', bytes[base + j]);
+		const mac_state = bytes[base + 8];
+		const online = (bytes[base + 12] | (bytes[base + 13] << 8) |
+			(bytes[base + 14] << 16) | (bytes[base + 15] << 24)) != 0;
+		const state = bytes[base + 24] | (bytes[base + 25] << 8) |
+			(bytes[base + 26] << 16) | (bytes[base + 27] << 24);
+		push(onus, {
+			onu_id: i + 1,
+			sn: sn,
+			mac_state: mac_state,
+			state: state,
+			online: online
+		});
+	}
+	return onus;
 }
 
 function read_int(path) {
@@ -675,20 +719,22 @@ function query_upstream_pon(uci) {
 }
 
 function query_fttr_bridge(uci) {
+	const conduit = has_g7615_fttr_dt() ? 'mini-olt' : 'fttr0';
 	let in_br_lan = false;
 	if (uci.load('network')) {
 		uci.foreach('network', 'device', (s) => {
-			if (s.name == 'br-lan' && type(s.ports) == 'array' && ('fttr0' in s.ports))
+			if (s.name == 'br-lan' && type(s.ports) == 'array' && (conduit in s.ports))
 				in_br_lan = true;
 		});
 	}
 	return {
-		netdev_present: !!access('/sys/class/net/fttr0'),
+		iface: conduit,
+		netdev_present: !!access('/sys/class/net/' + conduit),
 		in_br_lan: in_br_lan,
-		rx_bytes: read_int('/sys/class/net/fttr0/statistics/rx_bytes'),
-		tx_bytes: read_int('/sys/class/net/fttr0/statistics/tx_bytes'),
-		rx_packets: read_int('/sys/class/net/fttr0/statistics/rx_packets'),
-		tx_packets: read_int('/sys/class/net/fttr0/statistics/tx_packets')
+		rx_bytes: read_int('/sys/class/net/' + conduit + '/statistics/rx_bytes'),
+		tx_bytes: read_int('/sys/class/net/' + conduit + '/statistics/tx_bytes'),
+		rx_packets: read_int('/sys/class/net/' + conduit + '/statistics/rx_packets'),
+		tx_packets: read_int('/sys/class/net/' + conduit + '/statistics/tx_packets')
 	};
 }
 
@@ -788,15 +834,21 @@ const methods = {
 						continue;
 					seen[sn] = true;
 					const sv = saved_onus[sn];
+					const working = !!o.online || o.state == 6;
+					let st = '未发现';
+					if (working)
+						st = 'WORKING';
+					else if (o.mac_state == 1 || (o.mac_state != 0 && o.mac_state != 0xff))
+						st = '已发现（未配置 OMCI）';
 					push(onus, {
 						onu_id: o.onu_id,
 						sn: sn,
 						alias: clean_ascii(sv?.alias || sn, 32),
 						model: 'FTTR 子光猫',
-						online: !!o.online,
+						online: working,
 						blocked: false,
 						whitelisted: sv ? sv.whitelisted : true,
-						state: o.online ? 'ONLINE' : 'OFFLINE',
+						state: st,
 						offline_reason: '',
 						distance_m: 0,
 						olt_rx_dbm: null,
@@ -815,7 +867,9 @@ const methods = {
 						auth_attempts: 0,
 						auth_rejects: 0,
 						auth_retry_s: 0,
-						service_open: !!o.online
+						service_open: working,
+						mac_state: o.mac_state,
+						olt_state: o.state
 					});
 				}
 			}
@@ -864,6 +918,10 @@ const methods = {
 
 			const hw_kind = (has_companion_fttr_dt() || access('/sys/class/net/fttr0')) ? 'zx279201' :
 				(has_g7615_fttr_dt() ? 'g7615-fpga' : 'none');
+			let online_count = 0;
+			for (let o in onus)
+				if (o.online)
+					online_count++;
 
 			return {
 				supported: hw_supported,
@@ -896,7 +954,7 @@ const methods = {
 					/* null: zte-fttrd is not running, nothing is known */
 					hw_upstream_active: (daemon?.hw_upstream_active != null) ? !!daemon.hw_upstream_active : null,
 					hw_upstream_error: daemon?.hw_upstream_error ? clean_ascii(daemon.hw_upstream_error, 48) : null,
-					online_count: daemon?.online_count || 0,
+					online_count: (daemon?.online_count != null) ? daemon.online_count : online_count,
 					/* Upstream bandwidth allocation in effect */
 					dba_mode_active: (daemon?.dba_mode_active in [ 'hw', 'static', 'none' ]) ? daemon.dba_mode_active : null,
 					dba_fallback_reason: clean_ascii(daemon?.dba_fallback_reason || '', 32),
@@ -954,25 +1012,39 @@ const methods = {
 			uci.set('zte_fttr', 'global', 'iptv_vlan', '' + (+(p.iptv_vlan ?? 0)));
 			uci.commit('zte_fttr');
 
-			/* Synchronize fttr0 membership in br-lan on both enable AND disable of auto_bridge (fixes R19-BUG-03) */
+			/* Synchronize the FTTR conduit membership in br-lan on both enable AND
+			 * disable of auto_bridge.  G7615 V1 uses the mini-olt dummy conduit,
+			 * other FTTR boards use fttr0. */
 			if (uci.load('network')) {
 				let net_changed = false;
 				uci.foreach('network', 'device', (s) => {
 					if (s.name != 'br-lan')
 						return;
 					const ports = (type(s.ports) == 'array') ? [ ...s.ports ] : [];
-					const has_fttr = ('fttr0' in ports);
-					if (p.auto_bridge && !has_fttr) {
-						push(ports, 'fttr0');
-						uci.set('network', s['.name'], 'ports', ports);
+					const is_g7615 = has_g7615_fttr_dt();
+					const conduit = is_g7615 ? 'mini-olt' : 'fttr0';
+					const next = [];
+					for (let pt in ports) {
+						if (is_g7615 && pt == 'fttr0') {
+							net_changed = true;
+							continue;
+						}
+						push(next, pt);
+					}
+					const has_conduit = (conduit in next);
+					if (p.auto_bridge && !has_conduit) {
+						push(next, conduit);
 						net_changed = true;
-					} else if (!p.auto_bridge && has_fttr) {
+					} else if (!p.auto_bridge && has_conduit) {
 						const filtered = [];
-						for (let pt in ports)
-							if (pt != 'fttr0') push(filtered, pt);
+						for (let pt in next)
+							if (pt != conduit) push(filtered, pt);
 						uci.set('network', s['.name'], 'ports', filtered);
 						net_changed = true;
+						return;
 					}
+					if (net_changed)
+						uci.set('network', s['.name'], 'ports', next);
 				});
 				if (net_changed) {
 					uci.commit('network');

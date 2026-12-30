@@ -179,7 +179,8 @@ return view.extend({
 		var onus = data.onus || [];
 
 		var rows = onus.map(function(o) {
-			var tone = o.blocked ? 'err' : (o.online ? 'ok' : 'muted');
+			var discovered = (o.state && o.state != 'OFFLINE' && o.state != '未发现');
+			var tone = o.blocked ? 'err' : (o.online ? 'ok' : (discovered ? 'warn' : 'muted'));
 			var webUrl = api.onuWebUrl(o);
 			return E('tr', {}, [
 				E('td', {}, o.onu_id >= 0 ? ('#' + o.onu_id) : '-'),
@@ -188,8 +189,8 @@ return view.extend({
 				E('td', {}, [ o.model || '-' ]),
 				E('td', {}, api.pill(tone, (!o.blocked && o.state === 'OFFLINE') ? api.offlineText(o.offline_reason) : o.state)),
 				E('td', {}, o.online ? (o.distance_m.toFixed(1) + ' m') : '-'),
-				E('td', {}, [ E('span', {}, api.fmtDbm(o.onu_rx_dbm, o.online)), api.opticalFixMark(o) ]),
-				E('td', {}, api.fmtDbm(o.olt_rx_dbm, o.online)),
+				E('td', {}, [ E('span', {}, api.fmtOptical(o.onu_rx_dbm, o.online, data.hw_kind)), api.opticalFixMark(o) ]),
+				E('td', {}, api.fmtOptical(o.olt_rx_dbm, o.online, data.hw_kind)),
 				E('td', {}, [
 					E('button', {
 						'type': 'button',
@@ -277,7 +278,7 @@ return view.extend({
 						E('div', { 'class': 'zfttr-stat-v' }, String(olt.online_count || 0) + ' / ' + String(onus.length) + ' 台')
 					]),
 					E('div', { 'class': 'zfttr-stat' }, [
-						E('div', { 'class': 'zfttr-stat-k' }, 'fttr0 (UNI 56) 累计流量'),
+						E('div', { 'class': 'zfttr-stat-k' }, (data.hw_kind == 'g7615-fpga') ? 'mini-olt 累计流量' : 'fttr0 (UNI 56) 累计流量'),
 						E('div', { 'class': 'zfttr-stat-v' }, '↓' + api.fmtBytes(dp.tx_bytes) + ' ↑' + api.fmtBytes(dp.rx_bytes))
 					]),
 					E('div', { 'class': 'zfttr-stat' }, [
@@ -290,7 +291,7 @@ return view.extend({
 			E('div', { 'class': 'zfttr-card' }, [
 				E('div', { 'class': 'zfttr-head' }, [
 					E('h3', { 'class': 'zfttr-title' }, '端到端光纤分光节点拓扑图（' + (up.mode || 'GPON').toUpperCase() + ' 上行 + FTTR 下行）'),
-					dp.in_br_lan ? api.pill('ok', 'fttr0 已桥接 br-lan · 0-CPU ZFP + SDT 0x0c 硬件加速') : api.pill('warn', 'fttr0 未加入 br-lan')
+					dp.in_br_lan ? api.pill('ok', (data.hw_kind == 'g7615-fpga') ? 'mini-olt 已桥接 br-lan · xpondrv 用户态转发' : 'fttr0 已桥接 br-lan · 0-CPU ZFP + SDT 0x0c 硬件加速') : api.pill('warn', (data.hw_kind == 'g7615-fpga') ? 'mini-olt 未加入 br-lan' : 'fttr0 未加入 br-lan')
 				]),
 				E('div', { 'class': 'zfttr-topo-wrap' }, [
 					api.renderTopologySvg(data, self.selectedSn, function(onu) {

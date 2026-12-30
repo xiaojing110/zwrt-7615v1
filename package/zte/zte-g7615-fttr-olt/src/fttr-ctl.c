@@ -22,7 +22,10 @@
  *          3 disable all SN
  *     msg 0x05 (get_onu_state): in_len=8 (all-zero SN = list all), reply
  *       0x58c bytes: u32 status, u32 count, u32 working, then count records
- *       of 0x2c bytes (record[0..7] = SN, record[8] = state).
+ *       of 0x2c bytes: record[0..7] = SN, record[8] = OLT MAC state,
+ *       record[0x0c] = online/working flag, record[0x18] = mapped state.
+ *     msg 0x01 (get_onu_optical_info): in_len=8 (SN), reply 0x18 bytes
+ *       (u32 status + 5 u32 values from the OMCI optical-info query).
  */
 #include <arpa/inet.h>
 #include <errno.h>
@@ -262,8 +265,11 @@ static int cmd_onus(void)
 		printf("{\"onu_id\":%d,\"sn\":\"", i + 1);
 		for (j = 0; j < 8; j++)
 			printf("%02x", rec[j]);
-		printf("\",\"state\":%u,\"online\":%s}", rec[8],
-		       rec[8] ? "true" : "false");
+		/* Record layout (0x2c bytes): [8] OLT MAC state,
+		 * [0x0c] online/working flag, [0x18] mapped state. */
+		printf("\",\"state\":%u,\"mac_state\":%u,\"online\":%s}",
+		       *(uint32_t *)(rec + 0x18), rec[8],
+		       *(uint32_t *)(rec + 0x0c) ? "true" : "false");
 	}
 	printf("]\n");
 	fprintf(stderr, "count=%u working=%u\n", count, working);
