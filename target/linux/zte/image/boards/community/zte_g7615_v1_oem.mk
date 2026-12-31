@@ -36,12 +36,15 @@ define Device/zte_g7615_v1_oem
   KERNEL_SIZE := 49152k
   KERNEL_INITRAMFS = kernel-bin | gzip | fit-64bit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb with-initrd
   KERNEL = kernel-bin | gzip | fit-64bit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb
-  DEVICE_PACKAGES += \
+	DEVICE_PACKAGES += \
 	kmod-mt7915e \
 	kmod-mt7916-firmware \
+	kmod-zte-nnp-wed \
+	zte-nnp-wed-diag \
 	wpad-openssl \
 	zte-wlan-caldata \
 	$(ZTE_WIFI_MESH_PACKAGES) \
+	luci-app-zte-fttr \
 	zte-g7615-fttr-olt
   SUPPORTED_DEVICES := zte,g7615-v1-oem zte,g7615-ct
 endef

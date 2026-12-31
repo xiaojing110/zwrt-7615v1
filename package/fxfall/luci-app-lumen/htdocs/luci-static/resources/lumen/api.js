@@ -26,19 +26,6 @@ var callDdnsSync = rpc.declare({
 	expect: { '': {} }
 });
 
-var callDdnsSyncStart = rpc.declare({
-	object: 'luci.lumen',
-	method: 'ddns_sync_start',
-	params: [ 'id', 'force' ],
-	expect: { '': {} }
-});
-
-var callDdnsJobStatus = rpc.declare({
-	object: 'luci.lumen',
-	method: 'ddns_job_status',
-	expect: { '': {} }
-});
-
 var callAcmeIssue = rpc.declare({
 	object: 'luci.lumen',
 	method: 'acme_issue',
@@ -789,8 +776,6 @@ return baseclass.extend({
 	status: callStatus,
 	action: callAction,
 	ddnsSync: callDdnsSync,
-	ddnsSyncStart: callDdnsSyncStart,
-	ddnsJobStatus: callDdnsJobStatus,
 	acmeIssue: callAcmeIssue,
 	acmeIssueStart: callAcmeIssueStart,
 	acmeJobStatus: callAcmeJobStatus,

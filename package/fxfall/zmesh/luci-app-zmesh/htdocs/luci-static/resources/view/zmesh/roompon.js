@@ -128,7 +128,7 @@ var callUpgrade = slaveCall('upgrade', [ 'mac', 'path', 'autoreboot', 'confirm' 
 var callWanled = slaveCall('wanled', [ 'mac', 'state' ]);
 
 /*
- * SET_FU_RADIO_INFO FrequencyWidth values (G1615 mf_mqtt handler 0x24120).
+ * SET_FU_RADIO_INFO FrequencyWidth values for MF/MQTT channels.
  * 80M and 160M are the ZSCP names of the last two; the module sends each
  * channel its own.
  */
@@ -192,7 +192,7 @@ function badge(state, yes, no, unknown) {
 	var bg = state === true ? '#2e7d32' : state === false ? '#9e9e9e' : '#f9a825';
 	return E('span', {
 		'style': 'display:inline-block;padding:0 .5em;border-radius:3px;color:#fff;background:' + bg
-	}, [ state === true ? yes : state === false ? no : unknown ]);
+	}, state === true ? yes : state === false ? no : unknown);
 }
 
 var UPLINK_REASONS = { TRANSMIT_OPTICAL_POWER: '发光功率', RECEIVE_OPTICAL_POWER: '收光功率' };
@@ -211,12 +211,9 @@ function uplinkRow(u) {
 
 /* the long messages of the module (perf) are translated in zmesh.po */
 function errText(err) {
-	var msg = (err && err.message) ? String(err.message) : String(err);
-	if (msg.length > 320 || /(\/etc\/|\/tmp\/|\/usr\/|\/www\/|\/proc\/|\/sys\/|\bHTTP\s+\d{3}\b|\bat\s+\S+\s*\(|\buci:\b|\bssh:)/i.test(msg)) {
-		try { console.warn('[zmesh] suppressed RoomPON error detail:', err); } catch (e) {}
-		return _('Operation failed. Please try again.');
-	}
-	return _(msg);
+	if (err && err.message)
+		return _(err.message);
+	return String(err);
 }
 
 function preJson(obj) {
@@ -391,11 +388,11 @@ return view.extend({
 			ui.showModal([ txt('从光猫 ' + mac) ], [
 				E('table', { 'class': 'table' }, rows.map(function(r) {
 					return E('tr', { 'class': 'tr' }, [
-						E('td', { 'class': 'td left', 'style': 'width:30%' }, [ r[0] ]),
+						E('td', { 'class': 'td left', 'style': 'width:30%' }, r[0]),
 						E('td', { 'class': 'td left' }, txt(r[1]))
 					]);
 				})),
-				E('h4', {}, [ '已上报的终端（' + staRows.length + '）' ]),
+				E('h4', {}, '已上报的终端（' + staRows.length + '）'),
 				staRows.length ? E('table', { 'class': 'table' }, [
 					E('tr', { 'class': 'tr table-titles' }, [
 						E('th', { 'class': 'th' }, 'MAC'),
@@ -404,7 +401,7 @@ return view.extend({
 						E('th', { 'class': 'th' }, '协商速率 下/上 (Mbps)')
 					])
 				].concat(staRows)) : E('p', {}, '无'),
-				E('h4', {}, [ '当前告警（ZSCP，' + active.length + '）' ]),
+				E('h4', {}, '当前告警（ZSCP，' + active.length + '）'),
 				active.length ? E('table', { 'class': 'table' }, active.map(function(a) {
 					return E('tr', { 'class': 'tr' }, [
 						E('td', { 'class': 'td left', 'style': 'width:30%' }, txt(a.eventName || '-')),
@@ -421,11 +418,11 @@ return view.extend({
 					return uplinkRow(uplinkPon[k]);
 				})) : '',
 				history.length ? E('details', {}, [
-					E('summary', {}, [ '告警记录（MF 与 ZSCP，最近 ' + history.length + ' 条）' ]),
+					E('summary', {}, '告警记录（MF 与 ZSCP，最近 ' + history.length + ' 条）'),
 					E('table', { 'class': 'table' }, history.map(function(a) {
 						return E('tr', { 'class': 'tr' }, [
-							E('td', { 'class': 'td left', 'style': 'width:30%' }, [ fmtTime(a.time) +
-								' · ' + (a.event === 12 ? 'ZSCP' : 'MF') ]),
+							E('td', { 'class': 'td left', 'style': 'width:30%' }, fmtTime(a.time) +
+								' · ' + (a.event === 12 ? 'ZSCP' : 'MF')),
 							E('td', { 'class': 'td left' }, txt(a.eventName || '')),
 							E('td', { 'class': 'td left' }, preJson(a))
 						]);
@@ -441,7 +438,7 @@ return view.extend({
 					[ '信息', upg.message || upg.error || '-' ]
 				].map(function(r) {
 					return E('tr', { 'class': 'tr' }, [
-						E('td', { 'class': 'td left', 'style': 'width:30%' }, [ r[0] ]),
+						E('td', { 'class': 'td left', 'style': 'width:30%' }, r[0]),
 						E('td', { 'class': 'td left' }, txt(r[1]))
 					]);
 				})) : '',
@@ -460,8 +457,8 @@ return view.extend({
 						self.showResult('性能数据', callPerf(mac, +perfField.value));
 					}, !info.registered, null)
 				]),
-				E('p', {}, [ '调试用。G1615 只应答字段 6、7、9、18、19、20、23、24、33。' +
-					'默认不可用：需在 zmesh.roompon 的 master_cap 列表中写全默认事件并加上 44，再让从光猫重新登记（重启从光猫）。' ]),
+				E('p', {}, '调试用。G1615 只应答字段 6、7、9、18、19、20、23、24、33。' +
+					'默认不可用：需在 zmesh.roompon 的 master_cap 列表中写全默认事件并加上 44，再让从光猫重新登记（重启从光猫）。'),
 				E('h4', {}, '实时查询'),
 				E('div', {}, any ? [
 					btn('设备信息', function() { self.showResult('设备信息', callSfuInfo(mac)); }), ' ',
@@ -658,25 +655,25 @@ return view.extend({
 					E('td', { 'class': 'td left', 'style': 'width:30%' }, 'RoomPON 服务'),
 					E('td', { 'class': 'td left' }, st.listening ?
 						[ badge(true, '运行中', ''), ' ', (st.device || '*') + ':' + (st.port || 23003) ] :
-						[ badge(false, '', '未运行（默认关闭，需在 FTTR 主光猫上启用）') ])
+						badge(false, '', '未运行（默认关闭，需在 FTTR 主光猫上启用）'))
 				]),
 				E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td left' }, '从光猫 / 会话'),
-					E('td', { 'class': 'td left' }, [ (st.slaves || 0) + ' / ' + (st.sessions || 0) ])
+					E('td', { 'class': 'td left' }, (st.slaves || 0) + ' / ' + (st.sessions || 0))
 				]),
 				E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td left' }, '从光猫 WAN 灯'),
-					E('td', { 'class': 'td left' }, [ badge(st.push_wanled === true ? true :
+					E('td', { 'class': 'td left' }, badge(st.push_wanled === true ? true :
 						st.push_wanled === false ? false : null,
-						'连通即点亮', '不自动下发', '未知') ])
+						'连通即点亮', '不自动下发', '未知'))
 				]),
 				E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td left' }, 'Mesh 开关（下发给从光猫）'),
-					E('td', { 'class': 'td left' }, [ badge(!!st.mesh_enable, '开', '关') ])
+					E('td', { 'class': 'td left' }, badge(!!st.mesh_enable, '开', '关'))
 				]),
 				st.force_channel && st.force_channel !== 'off' ? E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td left' }, '调试：固定管理通道'),
-					E('td', { 'class': 'td left' }, [ viaText(st.force_channel) ])
+					E('td', { 'class': 'td left' }, viaText(st.force_channel))
 				]) : ''
 			])
 		]);
@@ -687,8 +684,8 @@ return view.extend({
 		if (!slaves.length)
 			return E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, '原厂从光猫'),
-				E('p', {}, [ '尚无原厂从光猫注册。原厂 ZTE 从光猫（如 G1615）在光纤注册并通过 DHCP 取得 LAN 地址后，' +
-					'会自动连接网关的 23003 端口。' ])
+				E('p', {}, '尚无原厂从光猫注册。原厂 ZTE 从光猫（如 G1615）在光纤注册并通过 DHCP 取得 LAN 地址后，' +
+					'会自动连接网关的 23003 端口。')
 			]);
 
 		var rows = slaves.map(function(s) {
@@ -716,13 +713,13 @@ return view.extend({
 					s.rebooting ? badge(null, '', '', '重启中') : badge(!!s.online, '在线', '离线'),
 					s.alarms_active ? [ ' ', badge(null, '', '', s.alarms_active + ' 告警') ] : '',
 					s.uplink_pon ? [ ' ', E('span', { 'title': '最近一次：' + fmtTime(s.uplink_pon_time) },
-						[ badge(null, '', '', '曾报上行光口异常') ]) ] : '',
+						badge(null, '', '', '曾报上行光口异常')) ] : '',
 					E('br'),
 					s.registered ? '注册 ' + fmtAge(s.since) : '未注册', E('br'),
 					s.last_seen != null ? '上次通信 ' + fmtAge(s.last_seen) + '前' : '', E('br'),
 					'通道：' + channels(s)
 				]),
-				E('td', { 'class': 'td' }, [ String(s.clients || 0) ]),
+				E('td', { 'class': 'td' }, String(s.clients || 0)),
 				E('td', { 'class': 'td' }, acts)
 			]);
 		});

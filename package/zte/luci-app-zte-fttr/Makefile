@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 include $(TOPDIR)/rules.mk
 
-LUCI_TITLE:=LuCI 25.12 Support for ZTE ZX279201 FTTR Downlink & Optical Topology
+LUCI_TITLE:=LuCI 25.12 Support for ZTE ZX279132 FPGA / ZX279201 FTTR Downlink & Optical Topology
 LUCI_DEPENDS:=@TARGET_zte +luci-base +rpcd-mod-ucode +zte-fttrd
 LUCI_PKGARCH:=all
 

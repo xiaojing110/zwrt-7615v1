@@ -74,7 +74,7 @@ Signed-off-by: ZWRT Engineering <dev@zwrt.local>
 +	    !pinctrl->i2c1_pwm_pins_unlock)
  		return -EPERM;
  
-@@ -408,4 +416,14 @@ static int zx279133_set_mux(struct pinctrl_dev *pctldev,
+@@ -408,7 +416,17 @@ static int zx279133_set_mux(struct pinctrl_dev *pctldev,
  	case ZX279133_MUX_I2C1:
 -		if (is_132 || (group != 8 && group != 9))
 -			return -EINVAL;

@@ -138,7 +138,8 @@ static const char g_fake_iw[] =
 	"case \"$*\" in\n"
 	"dev) cat $ZT/iwdev ;;\n"
 	"*\"survey dump\") cat $ZT/survey ;;\n"
-	"*\"station dump\") [ -e $ZT/sta.$2 ] && cat $ZT/sta.$2; exit 0 ;;\n"
+	"*\"station dump\") [ ! -e $ZT/iw_error ] || exit 1\n"
+	" [ -e $ZT/sta.$2 ] && cat $ZT/sta.$2; exit 0 ;;\n"
 	"phy*channels) cat $ZT/channels ;;\n"
 	"*) exit 1 ;;\n"
 	"esac\n";
@@ -148,6 +149,13 @@ static const char g_fake_ubus[] =
 	"case \"$*\" in\n"
 	"*\"call network.wireless status\") cat $ZT/status ;;\n"
 	"*get_status) cat $ZT/hapd ;;\n"
+	"*get_clients) echo x >> $ZT/client_calls\n"
+	" [ \"$1 $2 $3 $4\" = '-S -t 1 call' ] || exit 1\n"
+	" [ ! -e $ZT/hang ] || exec sleep 3\n"
+	" cat \"$ZT/$5\" || exit 1\n"
+	" [ ! -e $ZT/late ] || { exec 1>&-; exec sleep 3; }\n"
+	" [ ! -e $ZT/long ] || printf '  '\n"
+	" [ ! -e $ZT/fail ] ;;\n"
 	"esac\n";
 static const char g_fake_uci[] =
 	"#!/bin/sh\n"
@@ -375,6 +383,169 @@ static void check_live(void)
 	printf("[PASS] live state: netifd names, channel, width, power, load, CAC, off, clients\n");
 }
 
+static void sample_clients(struct zmesh_sta_metric_ir *st, size_t want)
+{
+	size_t n;
+
+	g_due.sta = 0ULL;
+	assert(zwrt_collect_stas(st, ZMESH_MAX_AGENT_STAS, &n) == ZMESH_OK && n == want);
+	if (n) {
+		assert(st[0].rssi_dbm == -58 && st[0].online_sec == 31U);
+		assert(st[0].tx_mbps == 1201U && st[0].rx_mbps == 864U);
+	}
+}
+
+/* Real collect_stas failure, through both standard query handlers. */
+static __attribute__((noinline)) void check_failed_sample(void)
+{
+	static struct zmesh_agent_ctx ag;
+	static struct zmesh_tlv_index tlvs;
+	static uint8_t reply[ZMESH_1905_MTU];
+	const uint8_t ctrl[6] = { 2, 0, 0, 0, 0, 1 };
+	uint8_t saved[2][26];
+	unsigned round;
+
+	zmesh_agent_init(&ag, "br-lan", g_zt);
+	assert(zmesh_agent_register_backend(&ag, zmesh_agent_backend_zwrt_ops()) == ZMESH_OK);
+	for (round = 0U; round < 4U; round++) {
+		const bool failed = round == 1U || round == 2U;
+		const uint16_t type = round < 2U ? ZMESH_CMDU_AP_METRICS_QUERY : ZMESH_CMDU_ASSOC_STA_METRICS_Q;
+		struct zmesh_cmdu_writer w;
+		struct zmesh_cmdu_hdr hdr;
+		const uint8_t *caps;
+		uint8_t query[32];
+		size_t qlen, len, plen, i, count = 0U;
+
+		if (round == 1U)
+			zput("iw_error", "");
+		if (round == 3U)
+			(void)zlines("iw_error");
+		g_due.sta = 0ULL;
+		zmesh_cmdu_init(&w, query, sizeof(query), type, 1U, ZMESH_1905_FLAG_LAST_FRAG);
+		assert(zmesh_cmdu_finish(&w, &qlen) == ZMESH_OK);
+		assert(zmesh_agent_handle_cmdu(&ag, ctrl, query, qlen, reply, sizeof(reply), &len) == ZMESH_OK);
+		assert(ag.sta_count == 2U && ag.stas[0].rssi_dbm == -58 && ag.stas[0].online_sec == 31U);
+		assert(zmesh_cmdu_parse(reply, len, &hdr, &tlvs) == ZMESH_OK);
+		assert(hdr.msg_type == (round < 2U ? ZMESH_CMDU_AP_METRICS_RESP : ZMESH_CMDU_ASSOC_STA_METRICS_R));
+		caps = zmesh_ext_find_sub(&tlvs, ZMESH_EXT_SUB_STA_CAPS, NULL, &plen);
+		if (failed)
+			assert(!caps);
+		else
+			assert(caps && plen == 2U && caps[0] == (6U | ZMESH_STA_RRM | ZMESH_STA_BTM) && caps[1] == 5U);
+		for (i = 0U; i < tlvs.count; i++) {
+			const struct zmesh_tlv_span *t = &tlvs.items[i];
+
+			if (t->type != ZMESH_TLV_ASSOC_STA_LINK_METRIC)
+				continue;
+			assert(count < 2U && t->len == sizeof(saved[0]));
+			if (!round)
+				memcpy(saved[count], t->val, t->len);
+			else
+				assert(memcmp(saved[count], t->val, t->len) == 0);
+			count++;
+		}
+		assert(count == 2U);
+	}
+	printf("[PASS] failed iw sample: keep standard metrics, drop display capabilities until recovery\n");
+}
+
+static __attribute__((noinline)) void check_client_caps(void)
+{
+	static struct zmesh_sta_metric_ir st[ZMESH_MAX_AGENT_STAS];
+	uint8_t addr[] = { 2, 0, 0, 0, 1, 12 };
+	static const char *const bad[] = {
+		"\"assoc\":false,\"he\":true", "\"authorized\":false,\"ht\":true",
+		"\"ht\":\"true\",\"vht\":1,\"he\":trueish,\"eht\":false",
+		"\"rrm\":[-1],\"extended_capabilities\":[0,0,264]",
+		"\"rrm\":[1.2],\"extended_capabilities\":[0,0,\"8\"]",
+		"\"rrm\":[0,1],\"extended_capabilities\":[8,8]", "\"signal\":-45"
+	};
+	static char rows[256], reply[384];
+	char mac[18], other[18];
+	uint64_t start;
+	size_t i, n;
+
+	(void)zlines("client_calls");
+	sample_clients(st, 0U);
+	assert(zlines("client_calls") == 0U);
+	zmesh_format_mac(addr, mac);
+	addr[5]++;
+	zmesh_format_mac(addr, other);
+	(void)snprintf(rows, sizeof(rows), "Station %s\n\tauthorized: yes\n\tassociated: yes\n"
+		       "\tsignal: -58 dBm\n\ttx bitrate: 1201.0 MBit/s HE-MCS 11\n"
+		       "\trx bitrate: 864.0 MBit/s\n\tconnected time: 31 seconds\n", mac);
+	zput("sta.phy0.0-ap0", rows);
+	zput("sta.phy0.0-ap1", rows);
+	(void)snprintf(reply, sizeof(reply), "{\"clients\":{\"%s\":{\"eht\":true},"
+		       "\"%s\":{\"assoc\":true,\"authorized\":true,\"ht\":true,\"vht\":true,"
+		       "\"he\":true,\"rrm\":[2,0],\"extended_capabilities\":[0,0,8]}}}", other, mac);
+	put_pretty("hostapd.phy0.0-ap0", reply);
+	(void)snprintf(reply, sizeof(reply), "{\"clients\":{\"%s\":{\"ht\":true,\"vht\":true,"
+		       "\"rrm\":[0],\"extended_capabilities\":[0,0,16]}}}", mac);
+	zput("hostapd.phy0.0-ap1", reply);
+	sample_clients(st, 2U);
+	assert(zlines("client_calls") == 2U);
+	assert(st[0].wifi_gen == 6U && st[0].rrm_capable && st[0].btm_capable);
+	assert(st[1].wifi_gen == 5U && !st[1].rrm_capable && !st[1].btm_capable);
+	assert(zwrt_collect_stas(st, ZMESH_MAX_AGENT_STAS, &n) == ZMESH_OK && n == 2U);
+	assert(zlines("client_calls") == 0U);
+	check_failed_sample();
+
+	/* Same client on two interfaces. Do not reuse the first one's flags. */
+	(void)snprintf(reply, sizeof(reply), "{\"clients\":{\"%s\":{\"ht\":true,\"rrm\":[1]}}}", mac);
+	zput("hostapd.phy0.0-ap0", reply);
+	(void)snprintf(reply, sizeof(reply), "{\"clients\":{\"%s\":{\"eht\":true,\"he\":true,"
+		       "\"extended_capabilities\":[0,1,40]}}}", mac);
+	zput("hostapd.phy0.0-ap1", reply);
+	sample_clients(st, 2U);
+	assert(st[0].wifi_gen == 4U && st[0].rrm_capable && !st[0].btm_capable);
+	assert(st[1].wifi_gen == 7U && !st[1].rrm_capable && st[1].btm_capable);
+	(void)zlines("sta.phy0.0-ap1");
+	(void)snprintf(reply, sizeof(reply), "{\"clients\":{\"%s\":{\"he\":true}}}", other);
+	zput("hostapd.phy0.0-ap0", reply);
+	sample_clients(st, 1U);
+	assert(!st[0].wifi_gen && !st[0].rrm_capable && !st[0].btm_capable);
+	for (i = 0U; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+		(void)snprintf(reply, sizeof(reply), "{\"clients\":{\"%s\":{%s}}}", mac, bad[i]);
+		zput("hostapd.phy0.0-ap0", reply);
+		sample_clients(st, 1U);
+		assert(!st[0].wifi_gen && !st[0].rrm_capable && !st[0].btm_capable);
+	}
+	(void)snprintf(reply, sizeof(reply), "{\"clients\":{\"%s\":{\"he\":true}}}", mac);
+	zput("hostapd.phy0.0-ap0", reply);
+	zput("fail", "");
+	sample_clients(st, 1U);
+	assert(!st[0].wifi_gen);
+	(void)zlines("fail");
+	zput("late", "");
+	start = zmesh_mono_ms();
+	sample_clients(st, 1U);
+	assert(!st[0].wifi_gen && zmesh_mono_ms() - start < 1500U);
+	(void)zlines("late");
+	/* The beginning is a valid reply, but it must not be accepted if cut off. */
+	memset(g_cmd_buf, ' ', sizeof(g_cmd_buf));
+	memcpy(g_cmd_buf, reply, strlen(reply));
+	g_cmd_buf[sizeof(g_cmd_buf) - 1U] = '\0';
+	zput("hostapd.phy0.0-ap0", g_cmd_buf);
+	sample_clients(st, 1U);
+	assert(st[0].wifi_gen == 6U);
+	zput("long", "");
+	sample_clients(st, 1U);
+	assert(!st[0].wifi_gen);
+	(void)zlines("long");
+	reply[strlen(reply) - 1U] = '\0';
+	zput("hostapd.phy0.0-ap0", reply);
+	sample_clients(st, 1U);
+	assert(!st[0].wifi_gen);
+	zput("hang", "");
+	start = zmesh_mono_ms();
+	sample_clients(st, 1U);
+	assert(!st[0].wifi_gen && zmesh_mono_ms() - start < 1500U);
+	(void)zlines("hang");
+	(void)zlines("sta.phy0.0-ap0");
+	printf("[PASS] client capabilities: per BSS, live association, missing and invalid reports\n");
+}
+
 static struct zmesh_radio_cfg_ir *set_radio(struct zmesh_intent_ir *in, uint8_t band, uint8_t set)
 {
 	struct zmesh_radio_cfg_ir *c = &in->radio_cfg.r[in->radio_cfg.count++];
@@ -392,211 +563,6 @@ static void apply_cfg(struct zmesh_intent_ir *in, zmesh_err_t want)
 	in->tx_id++;
 	assert(zwrt_apply_intent(in, log, sizeof(log)) == want);
 	(void)zwrt_confirm_2pc(in->tx_id, NULL, 0U);
-}
-
-/* WSC and FT share a radio and LAN with the AC's independent IoT profile. */
-static void check_managed_vap(void)
-{
-	static const char iot[] =
-		"config wifi-device 'radio0'\n\toption band '2g'\n"
-		"config wifi-iface 'zmesh_ac_r0_s1'\n\toption device 'radio0'\n"
-		"\toption mode 'ap'\n\toption network 'lan'\n\toption zmesh_managed '1'\n"
-		"\toption ssid 'IoT'\n\toption encryption 'psk2'\n\toption key 'OnlyForIoT'\n"
-		"\toption macfilter 'allow'\n\tlist maclist '10:00:00:00:00:99'\n"
-		"\toption ieee80211k '0'\n\toption bss_transition '0'\n\toption ieee80211r '0'\n";
-	static struct zmesh_intent_ir in = {
-		.ssid = "Main", .passphrase = "MainOnly", .akm_mask = ZMESH_AKM_PSK2_SAE,
-		.roam_11r = true, .band_mask = 0x01U, .tx_id = 300U,
-	};
-	static struct zmesh_intent_ir old;
-	char cfg[640], log[160];
-	size_t nr, ni;
-
-	(void)snprintf(cfg, sizeof(cfg), "%sconfig wifi-iface 'ap0'\n\toption device 'radio0'\n"
-		       "\toption mode 'ap'\n\toption network 'lan'\n\toption zmesh_managed '0'\n"
-		       "\toption ssid 'Old'\n", iot);
-	zput("etc/config/wireless", cfg);
-	apply_cfg(&in, ZMESH_OK);
-	parse_wireless_uci(&nr, &ni);
-	assert(nr == 1U && ni == 2U);
-	assert(strcmp(g_ifaces[1].ssid, "Main") == 0 && g_ifaces[1].ieee80211r);
-	assert(strcmp(g_ifaces[0].ssid, "IoT") == 0 && !g_ifaces[0].ieee80211r);
-	assert(strcmp(g_ifaces[0].encryption, "psk2") == 0 && strcmp(g_ifaces[0].key, "OnlyForIoT") == 0);
-	assert(!g_ifaces[0].mobility_domain[0] && !g_ifaces[0].r0kh[0]);
-	assert(zwrt_apply_intent(&in, log, sizeof(log)) == ZMESH_OK);
-	assert(strstr(log, "idempotent skip"));
-	/* After a restart the first M2 must recover the main AP's FT settings. */
-	assert(zwrt_load_roam(&old) && old.roam_11r && old.mdid == 0x5A4DU);
-
-	if (g_root_commands) {
-		/* Only the MAC list changed. It still applies to both LAN APs. */
-		in.acl.present = true;
-		in.acl.policy = ZMESH_WSC_ACL_DENY;
-		in.acl.count = 1U;
-		memcpy(in.acl.macs, "\x10\0\0\0\0\x01", 6U);
-		apply_cfg(&in, ZMESH_OK);
-		assert(cfg_is("ap0", "macfilter", "deny"));
-		assert(cfg_is("zmesh_ac_r0_s1", "macfilter", "deny"));
-		assert(cfg_is("zmesh_ac_r0_s1", "maclist", "10:00:00:00:00:01"));
-		assert(cfg_is("zmesh_ac_r0_s1", "ssid", "IoT") && cfg_is("zmesh_ac_r0_s1", "ieee80211r", "0"));
-		in.acl.present = false;
-		apply_cfg(&in, ZMESH_OK);
-		assert(cfg_is("zmesh_ac_r0_s1", "macfilter", "deny"));
-	}
-
-	/* An AC-only radio has no target for the main profile. */
-	zput("etc/config/wireless", iot);
-	apply_cfg(&in, ZMESH_ERR_NOENT);
-	assert(!zwrt_load_roam(&old));
-	if (g_root_commands) {
-		/* Even without a main AP, apply and revoke the controller's list. */
-		in.acl.present = true;
-		apply_cfg(&in, ZMESH_OK);
-		assert(cfg_is("zmesh_ac_r0_s1", "macfilter", "deny"));
-		assert(zwrt_apply_intent(&in, log, sizeof(log)) == ZMESH_OK);
-		assert(strstr(log, "idempotent skip"));
-		memset(&in.acl, 0, sizeof(in.acl));
-		in.acl.present = true;
-		apply_cfg(&in, ZMESH_OK);
-		assert(cfg_is("zmesh_ac_r0_s1", "macfilter", "allow"));
-		assert(cfg_is("zmesh_ac_r0_s1", "maclist", "10:00:00:00:00:99"));
-		assert(cfg_is("zmesh_ac_r0_s1", "zmesh_acl", NULL));
-		assert(cfg_is("zmesh_ac_r0_s1", "key", "OnlyForIoT") && cfg_is("zmesh_ac_r0_s1", "ieee80211r", "0"));
-		in.acl.present = false;
-	}
-	printf("[PASS] main SSID and FT leave the AC VAP alone (%s)\n", g_root_commands ? "uci" : "sandbox");
-}
-
-/* A new AC plan recreates the sections, even when the MAC list did not change. */
-static void check_rebuilt_acl(void)
-{
-	static struct zmesh_intent_ir in = {
-		.ssid = "Main", .akm_mask = ZMESH_AKM_OPEN, .band_mask = 0x01U, .tx_id = 400U,
-		.acl = {
-			.present = true, .policy = ZMESH_WSC_ACL_DENY, .count = 2U,
-			.macs = { { 0x10, 0, 0, 0, 0, 1 }, { 0x10, 0, 0, 0, 0, 2 } }
-		}
-	};
-	static struct zmesh_ext_ac_vap_plan_msg plan = {
-		.tx_id = 500U, .vap_count = 1U,
-		.vaps = { { .slot_idx = 1U, .band_mask = 0x03U, .akm_mask = ZMESH_AKM_PSK2,
-			    .ssid = "IoT", .passphrase = "OnlyForIoT" } }
-	};
-	char log[160];
-
-	zput("etc/config/wireless", g_wireless);
-	apply_cfg(&in, ZMESH_OK);
-	assert(cfg_is("ap0", "macfilter", "deny") && cfg_is("ap1", "macfilter", NULL));
-	assert(zwrt_apply_ac_vap_plan(&plan, log, sizeof(log)) == ZMESH_OK);
-	assert(zwrt_confirm_2pc(plan.tx_id, NULL, 0U) == ZMESH_OK);
-	assert(cfg_is("zmesh_ac_r0_s1", "ssid", "IoT"));
-	assert(cfg_is("zmesh_ac_r0_s1", "macfilter", "deny"));
-	assert(cfg_is("zmesh_ac_r0_s1", "maclist", "10:00:00:00:00:01 10:00:00:00:00:02"));
-	assert(cfg_is("zmesh_ac_r1_s1", "macfilter", NULL));
-	assert(zwrt_apply_intent(&in, log, sizeof(log)) == ZMESH_OK);
-	assert(strstr(log, "idempotent skip"));
-	memset(&in.acl, 0, sizeof(in.acl));
-	in.acl.present = true;
-	apply_cfg(&in, ZMESH_OK);
-	assert(cfg_is("zmesh_ac_r0_s1", "macfilter", NULL));
-	assert(cfg_is("zmesh_ac_r0_s1", "zmesh_acl", NULL));
-	assert(cfg_is("zmesh_ac_r0_s1", "key", "OnlyForIoT"));
-	printf("[PASS] new AC VAP takes the MAC list of its own radio\n");
-
-	/* A filter local to the IoT AP survives a rebuild, including while
-	 * the controller's list is active. It must not follow another profile. */
-	assert(system("uci delete wireless.zmesh_ac_r0_s1.network && "
-		      "uci add_list wireless.zmesh_ac_r0_s1.network=lan && "
-		      "uci set wireless.zmesh_ac_r0_s1.macfilter=allow && "
-		      "uci add_list wireless.zmesh_ac_r0_s1.maclist=10:00:00:00:00:98 && "
-		      "uci add_list wireless.zmesh_ac_r0_s1.maclist=10:00:00:00:00:99 && uci commit wireless") == 0);
-	plan.tx_id++;
-	plan.vaps[0].vap_flags = ZMESH_VAP_F_11R;
-	assert(zwrt_apply_ac_vap_plan(&plan, log, sizeof(log)) == ZMESH_OK);
-	assert(zwrt_confirm_2pc(plan.tx_id++, NULL, 0U) == ZMESH_OK);
-	assert(cfg_is("zmesh_ac_r0_s1", "macfilter", "allow"));
-	assert(cfg_is("zmesh_ac_r1_s1", "macfilter", NULL));
-	in.acl.policy = ZMESH_WSC_ACL_DENY;
-	in.acl.count = 1U;
-	memcpy(in.acl.macs, "\x10\0\0\0\0\x01", 6U);
-	apply_cfg(&in, ZMESH_OK);
-	assert(zwrt_apply_ac_vap_plan(&plan, log, sizeof(log)) == ZMESH_OK);
-	assert(zwrt_confirm_2pc(plan.tx_id++, NULL, 0U) == ZMESH_OK);
-	assert(cfg_is("zmesh_ac_r0_s1", "macfilter", "deny"));
-	assert(cfg_is("zmesh_ac_r0_s1", "zmesh_acl_macfilter", "allow"));
-	memset(&in.acl, 0, sizeof(in.acl));
-	in.acl.present = true;
-	apply_cfg(&in, ZMESH_OK);
-	assert(cfg_is("zmesh_ac_r0_s1", "macfilter", "allow"));
-	assert(cfg_is("zmesh_ac_r0_s1", "maclist", "10:00:00:00:00:98 10:00:00:00:00:99"));
-	assert(cfg_is("zmesh_ac_r0_s1", "zmesh_acl_maclist", NULL));
-	for (unsigned int i = 0U; i < 5U; i++) {
-		static const char *const change[] = {
-			"uci set wireless.zmesh_ac_r0_s1.ssid=Other",
-			"uci set wireless.zmesh_ac_r0_s1.network=guest",
-			"uci add_list wireless.zmesh_ac_r0_s1.network=guest",
-			"uci set wireless.zmesh_ac_r0_s1.device=radio1",
-			"uci rename wireless.zmesh_ac_r0_s1=zmesh_ac_r0_s2"
-		};
-		assert(system("uci set wireless.zmesh_ac_r0_s1.macfilter=allow && "
-			      "uci add_list wireless.zmesh_ac_r0_s1.maclist=10:00:00:00:00:99") == 0);
-		assert(system(change[i]) == 0 && system("uci commit wireless") == 0);
-		assert(zwrt_apply_ac_vap_plan(&plan, log, sizeof(log)) == ZMESH_OK);
-		assert(zwrt_confirm_2pc(plan.tx_id++, NULL, 0U) == ZMESH_OK);
-		assert(cfg_is("zmesh_ac_r0_s1", "macfilter", NULL));
-		assert(cfg_is("zmesh_ac_r0_s1", "maclist", NULL));
-	}
-	printf("[PASS] AC rebuild keeps local filters on the original profile only\n");
-}
-
-/* Two default APs plus eight AC slots per radio exceed the old 16 entries. */
-static void check_full_ac_slots(void)
-{
-	static struct zmesh_ext_ac_vap_plan_msg plan = {
-		.tx_id = 710U, .vap_count = ZMESH_WIRE_MAX_AC_VAPS
-	};
-	static struct zmesh_intent_ir in = {
-		.tx_id = 720U, .ssid = "Main", .akm_mask = ZMESH_AKM_OPEN, .band_mask = 3U,
-		.acl = {
-			.present = true, .policy = ZMESH_WSC_ACL_DENY, .count = 1U,
-			.macs = { { 0x10, 0, 0, 0, 0, 1 } }
-		}
-	};
-	size_t i, nr, ni;
-
-	zput("etc/config/wireless",
-	     "config wifi-device 'radio0'\n\toption band '2g'\n"
-	     "config wifi-device 'radio1'\n\toption band '5g'\n"
-	     "config wifi-iface 'ap0'\n\toption device 'radio0'\n\toption mode 'ap'\n"
-	     "\toption network 'lan'\n\toption ssid 'Main'\n"
-	     "config wifi-iface 'ap1'\n\toption device 'radio1'\n\toption mode 'ap'\n"
-	     "\toption network 'lan'\n\toption ssid 'Main'\n");
-	for (i = 0U; i < plan.vap_count; ++i) {
-		struct zmesh_wire_ac_vap *vap = &plan.vaps[i];
-
-		vap->slot_idx = (uint8_t)i;
-		vap->band_mask = 3U;
-		vap->akm_mask = ZMESH_AKM_OPEN;
-		(void)snprintf(vap->ssid, sizeof(vap->ssid), "VAP%zu", i);
-	}
-	assert(zwrt_apply_ac_vap_plan(&plan, NULL, 0U) == ZMESH_OK);
-	assert(zwrt_confirm_2pc(plan.tx_id, NULL, 0U) == ZMESH_OK);
-	assert(cfg_is("zmesh_ac_r1_s7", "ssid", "VAP7"));
-	assert(system("uci set wireless.zmesh_ac_r1_s7.macfilter=allow && "
-		      "uci add_list wireless.zmesh_ac_r1_s7.maclist=10:00:00:00:00:99 && uci commit wireless") == 0);
-	apply_cfg(&in, ZMESH_OK);
-	assert(cfg_is("zmesh_ac_r1_s7", "macfilter", "deny"));
-	parse_wireless_uci(&nr, &ni);
-	assert(nr == 2U && ni == 2U + 2U * plan.vap_count);
-	for (i = 0U; i < ni; ++i)
-		assert(g_ifaces[i].acl[0]);
-	memset(&in.acl, 0, sizeof(in.acl));
-	in.acl.present = true;
-	apply_cfg(&in, ZMESH_OK);
-	assert(cfg_is("zmesh_ac_r1_s6", "macfilter", NULL) && cfg_is("zmesh_ac_r1_s6", "ssid", "VAP6"));
-	assert(cfg_is("zmesh_ac_r1_s7", "macfilter", "allow") && cfg_is("zmesh_ac_r1_s7", "ssid", "VAP7"));
-	assert(cfg_is("zmesh_ac_r1_s7", "maclist", "10:00:00:00:00:99"));
-	printf("[PASS] global MAC list reaches all AC slots and restores the last local filter\n");
 }
 
 static void check_settings(void)
@@ -790,29 +756,6 @@ static void check_settings(void)
 	(void)sleep(2U);
 	assert(cfg_is("radio1", "channel", "40") && cfg_is("radio1", "zmesh_orig_channel", NULL));
 	printf("[PASS] radio settings: one reload, refused values, backhaul, restore, write error, rollback\n");
-}
-
-static void check_list_networks(void)
-{
-	static struct zmesh_intent_ir in = {
-		.tx_id = 730U, .ssid = "Updated", .akm_mask = ZMESH_AKM_OPEN, .band_mask = 1U,
-		.acl = { .present = true, .policy = ZMESH_WSC_ACL_DENY, .count = 1U,
-			 .macs = { { 0x10, 0, 0, 0, 0, 1 } } }
-	};
-
-	zput("etc/config/wireless",
-	     "config wifi-device 'radio0'\n\toption band '2g'\n"
-	     "config wifi-iface 'home'\n\toption device 'radio0'\n\toption mode 'ap'\n"
-	     "\tlist network 'lan'\n\toption ssid 'Home'\n"
-	     "config wifi-iface 'guest'\n\toption device 'radio0'\n\toption mode 'ap'\n"
-	     "\tlist network 'guest'\n\toption ssid 'Guest'\n"
-	     "config wifi-iface 'mixed'\n\toption device 'radio0'\n\toption mode 'ap'\n"
-	     "\tlist network 'lan'\n\tlist network 'guest'\n\toption ssid 'Mixed'\n");
-	apply_cfg(&in, ZMESH_OK);
-	assert(cfg_is("home", "ssid", "Updated") && cfg_is("home", "macfilter", "deny"));
-	assert(cfg_is("guest", "ssid", "Guest") && cfg_is("guest", "macfilter", NULL));
-	assert(cfg_is("mixed", "ssid", "Mixed") && cfg_is("mixed", "macfilter", NULL));
-	printf("[PASS] single LAN list, guest and multi-network APs\n");
 }
 
 /* The MAC list of the controller on the APs, the user's own one is kept */
@@ -1101,20 +1044,16 @@ static void check_fakes(const char *dir)
 	zmesh_zwrt_set_root_prefix(g_zt);
 	g_root_commands = true;
 	check_live();
+	check_client_caps();
 	if (system("uci -q show wireless >/dev/null") == 0) {
 		check_settings();
 		check_acl();
 		check_waiting();
 		check_dual_5g();
-		check_managed_vap();
-		check_rebuilt_acl();
-		check_full_ac_slots();
-		check_list_networks();
 	} else {
 		printf("[SKIP] radio settings: no uci on this host\n");
 	}
 	g_root_commands = false;
-	check_managed_vap();
 	zmesh_zwrt_set_root_prefix("");
 	(void)snprintf(cmd, sizeof(cmd), "rm -rf %s", g_zt);
 	assert(system(cmd) == 0);

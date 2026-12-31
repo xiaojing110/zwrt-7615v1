@@ -103,10 +103,11 @@
 	 */
 	leds {
 		compatible = "gpio-leds";
+		pinctrl-names = "default";
+		pinctrl-0 = <&lanled_gpio_pins>;
 
 		led-power {
 			gpios = <&gpio3 2 GPIO_ACTIVE_LOW>;
-			color = <LED_COLOR_ID_GREEN>;
 			function = "power";
 			default-state = "on";
 		};
@@ -114,7 +115,6 @@
 		/* OEM table calls gpio1.7 LED_NET; G301 panel labels it "系统". */
 		led-system {
 			gpios = <&gpio1 7 GPIO_ACTIVE_LOW>;
-			color = <LED_COLOR_ID_GREEN>;
 			function = "system";
 			/* Kernel-level heartbeat: survives any base-files revert
 			 * and matches the maintainer rule of not touching the
@@ -124,46 +124,39 @@
 
 		led-pon {
 			gpios = <&gpio1 13 GPIO_ACTIVE_LOW>;
-			color = <LED_COLOR_ID_GREEN>;
 			function = "pon"; /* 光纤 (PON link) */
 		};
 
 		led-los {
 			gpios = <&gpio1 14 GPIO_ACTIVE_LOW>;
-			color = <LED_COLOR_ID_RED>;
 			function = "los"; /* 光信号 */
 		};
 
 		/* LED_OLT_G in the OEM kernel table = gpio0.6 = 光下联 (FTTR cascade). */
 		led-olt {
 			gpios = <&gpio0 6 GPIO_ACTIVE_LOW>;
-			color = <LED_COLOR_ID_GREEN>;
 			function = "olt";
 		};
 
 		led-phone {
 			gpios = <&gpio0 13 GPIO_ACTIVE_LOW>;
-			color = <LED_COLOR_ID_GREEN>;
 			function = "phone"; /* 语音 (POTS, slic present, not driven by ZWRT) */
 		};
 
 		/* OEM table has LED_WPS at gpio2.6; G301 panel labels it "网管". */
 		led-mgmt {
 			gpios = <&gpio2 6 GPIO_ACTIVE_LOW>;
-			color = <LED_COLOR_ID_GREEN>;
 			function = "mgmt";
 		};
 
 		led-wlan {
 			gpios = <&gpio2 15 GPIO_ACTIVE_LOW>;
-			color = <LED_COLOR_ID_GREEN>;
 			function = LED_FUNCTION_WLAN;
 			linux,default-trigger = "phy0tpt";
 		};
 
 		led-usb {
 			gpios = <&gpio4 1 GPIO_ACTIVE_LOW>;
-			color = <LED_COLOR_ID_GREEN>;
 			function = LED_FUNCTION_USB;
 			linux,default-trigger = "usbport";
 			trigger-sources = <&usb3_port1>;
@@ -171,26 +164,22 @@
 
 		led-lan1 {
 			gpios = <&gpio2 5 GPIO_ACTIVE_LOW>;
-			color = <LED_COLOR_ID_GREEN>;
 			function = "lan1";
 		};
 
 		/* LAN2..4 = gpio4.5..7; muxed away in U-Boot, verified under Linux. */
 		led-lan2 {
 			gpios = <&gpio4 5 GPIO_ACTIVE_LOW>;
-			color = <LED_COLOR_ID_GREEN>;
 			function = "lan2";
 		};
 
 		led-lan3 {
 			gpios = <&gpio4 6 GPIO_ACTIVE_LOW>;
-			color = <LED_COLOR_ID_GREEN>;
 			function = "lan3";
 		};
 
 		led-lan4 {
 			gpios = <&gpio4 7 GPIO_ACTIVE_LOW>;
-			color = <LED_COLOR_ID_GREEN>;
 			function = "lan4";
 		};
 	};
@@ -399,4 +388,16 @@
 	port@1 { label = "lan2"; };
 	port@2 { label = "lan3"; };
 	port@3 { label = "lan4"; };
+};
+
+/*
+ * Release p4-8..p4-11 from hardware GE link-LED mux to plain GPIO so
+ * gpio4.5..gpio4.7 (LAN2..LAN4) can be driven by gpio-leds (verified on live
+ * hardware: pinctrl+0x10 0x00000fa5 -> 0x00003fa5).
+ */
+&pinctrl {
+	lanled_gpio_pins: lanled-gpio-pins {
+		function = "gpio";
+		pins = "p4-8", "p4-9", "p4-10", "p4-11";
+	};
 };

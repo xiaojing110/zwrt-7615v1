@@ -10,7 +10,6 @@
 				"luci.lumen": [
 					"status",
 					"acme_job_status",
-					"ddns_job_status",
 					"logs",
 					"diag",
 					"export_backup"
@@ -28,7 +27,6 @@
 				"luci.lumen": [
 					"action",
 					"ddns_sync",
-					"ddns_sync_start",
 					"acme_issue",
 					"acme_issue_start",
 					"save_manual_cert",
