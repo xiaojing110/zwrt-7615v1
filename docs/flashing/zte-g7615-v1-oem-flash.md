@@ -290,6 +290,17 @@ logread | grep -E 'fttr|ux3326|xpon'
 4. **光功率/注册校准异常**：
    严禁写 `parameter tags`、`wlan`、`others` 分区。若之前误擦，用步骤三保存的 `g7615-mtd3-parameter-tags.bin`、`g7615-mtd4-wlan.bin` 在同偏移恢复后再试。
 
+### 已装 Syzygy M6.19-OPEN「不死 U-Boot」的机型（2026-12-31 实测）
+
+用 `g7615-install-uboot-20261222`（G7615 V1 One-Command Dual-Slot Undying U-Boot Installer，内嵌 M6.19-OPEN）在 ZWRT 内存版里完成了三方 U-Boot 安装，原厂分区布局保持不变：
+
+- 写入仅限 mtd1（u-boot 3 MiB）内 5 个白名单槽：Slot A/B（`0x1c0000`/`0x220000`，各 256 KiB 的 M6.19 uImage 双槽冗余）、env（`0x280000`，128 KiB，保留原厂 22 条变量）、S2 blk3/blk4（`0x60000`/`0x80000`，引导钩子）。原厂 S1（`0x0`）与校准区全部不动。
+- 安装器自动备份原厂 3 MiB 到 `/tmp/mtd1-stock-backup.bin`（与本仓库备份 `mtd1-u-boot.bin` sha256 一致，`--rollback <backup>` 可整体回滚）。
+- M6.19-OPEN 特性：EL3 PSCI、Web Recovery（任意 LAN 口 `http://192.168.1.1`，WPS 键长按强制进入）、`g7615boot auto` 直启、双槽不死升级、syzygy-cfg 零磨损配置池（mtd1 尾部，断电原子写入）、写保护围栏 `[0x00d00000..0x0ff00000)`（围栏外全部锁定）。
+- **默认布局是 Syzygy `prod-single-104`（kernel @0xd00000），与本机 OEM 布局不符**，首次直启会报 `no_valid_kernel` 进入 Web Recovery。需在 Web Recovery Tab 3 保存自定义分区表（仅围栏内可写分区）：`kernel:0x1700000:0x3000000,ubi:0x4700000:0xb800000`（断电原子写入 syzygy-cfg），随后「直启 Linux」/冷启动即可自动引导 OEM ZWRT。已实测：软重启后无人值守自动进 ZWRT，闪存固件无需重刷。
+- 后续刷新固件可直接用 Web Recovery：上传 `initramfs.itb`/`sysupgrade.bin` → RAM 引导或一键刷写（kernel/ubi 在围栏内可写）；U-Boot 升级包（.g76f/uImage）自动走双槽安全升级通道。
+- 在 ZWRT 内存版下运行安装器的两个前提（原厂固件要求 `/dev/mtd0`=整片 256 MiB）：① 内核 DTB 去掉 u-boot 分区 `read-only`（内存版临时可写）；② 安装器二进制补丁：mtd0 几何检查接受 3 MiB（`0x401178: movz x0,#0x1000,lsl#16 → movz x0,#0x30,lsl#16`），`/dev/mtd1` 字符串改为 `/dev/mtd0`。产物 `g7615-install-uboot-zwrt`。
+
 ---
 
 ## 七、相关文件索引（本仓库）
