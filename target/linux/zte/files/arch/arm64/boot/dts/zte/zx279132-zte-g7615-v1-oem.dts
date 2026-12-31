@@ -227,7 +227,11 @@
 
 &pinctrl {
 	/* Stock i2c1-pins: p0-9 / p0-10 (G7615 V1 uses the fixed CPU
-	 * regulator@cpu, not PWM buck feedback; see 742 pinctrl patch). */
+	 * regulator@cpu, not PWM buck feedback).  The upstream pinctrl
+	 * driver gates the ZX279132 p0-9/p0-10 hard lock on this property
+	 * (110-pinctrl-zx279133.patch). */
+	zte,i2c1-on-p0-9-10;
+
 	i2c1_pins: i2c1-pins {
 		function = "i2c1";
 		pins = "p0-9", "p0-10";

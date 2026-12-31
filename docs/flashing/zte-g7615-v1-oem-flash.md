@@ -307,6 +307,6 @@ logread | grep -E 'fttr|ux3326|xpon'
 
 - 设备树：`target/linux/zte/files/arch/arm64/boot/dts/zte/zx279132-zte-g7615-v1-oem.dts`
 - 机型镜像定义：`target/linux/zte/image/boards/community/zte_g7615_v1_oem.mk`
-- pinctrl（ZX279132 解锁 `i2c1` p0-9/p0-10 供 UX3326 BoB 使用）：`target/linux/zte/patches-7.3/743-pinctrl-zx279132-g7615-v1-fttr-i2c1.patch`
+- pinctrl（ZX279132 解锁 `i2c1` p0-9/p0-10 供 UX3326 BoB 使用）：上游 `110-pinctrl-zx279133.patch` 已内置（DT 属性 `zte,i2c1-on-p0-9-10`，本机 DTS 已声明；原独立 743 补丁已删除）
 - 下行 FTTR 支持包（FPGA 加载驱动、`/dev/peripheral` 兼容驱动、UX3326 校准工具、ARM32 OLT 引擎打包）：`package/zte/zte-g7615-fttr-olt/`
 - 一键开 telnet 脚本（Windows 侧）：`enable-g7615-telnet.ps1` / `enable-g7615-telnet.cmd`（生成于工作目录，拷入仓库可选）
